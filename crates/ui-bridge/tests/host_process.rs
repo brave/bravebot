@@ -2303,8 +2303,8 @@ fn answers_of(client: &mut Client) -> Value {
     client.call("instance.info", json!({}))["answers"].clone()
 }
 
-/// A test is only as patient for a client that should not start as this.
-const NOT_STARTED: Duration = Duration::from_millis(700);
+/// How long the model is watched for a turn that should not start.
+const NO_SECOND_TURN: Duration = Duration::from_millis(700);
 
 /// The host starts each client once, in the order its command line gives, and serves them at once.
 /// Nothing starts after that until the person types a launch, and a launch starts a client that has
@@ -2327,15 +2327,12 @@ fn every_client_starts_once_at_once_and_a_launch_starts_one_that_ended() {
     assert_eq!(answers_of(&mut a), json!(["confirm", "trust"]));
     assert_eq!(answers_of(&mut b), json!([]));
     assert_eq!(answers_of(&mut c), json!(["run"]));
-    assert!(
-        host.client_within(NOT_STARTED).is_none(),
-        "a client started that nobody launched"
-    );
 
     b.leave();
     host.says("client b ended");
-    let mut again = host.launched("launch b");
-    assert_eq!(again.name, "b");
+    // Typed once. A client the host had started by itself would have this refused.
+    host.command("launch b");
+    let mut again = host.client_named("b");
     assert_eq!(answers_of(&mut again), json!([]));
     assert_eq!(
         answers_of(&mut a),
@@ -2345,6 +2342,18 @@ fn every_client_starts_once_at_once_and_a_launch_starts_one_that_ended() {
     for client in [a, c, again] {
         client.leave();
     }
+    host.command("quit");
+    host.stopped();
+    assert_eq!(
+        host.started_in_all(),
+        ["a", "b", "c", "b"],
+        "a client started that nobody launched"
+    );
+    assert_eq!(
+        host.times_said("is still connected"),
+        0,
+        "a client started before it was launched"
+    );
 }
 
 /// A launch that names no client, a client that is connected, or no client where there are
@@ -2376,13 +2385,23 @@ fn a_launch_of_an_unknown_or_connected_client_is_refused_and_not_kept() {
         let said = format!("client {name} ended");
         assert!(ended.iter().any(|line| line.contains(&said)), "{ended:?}");
     }
-    assert!(
-        host.client_within(NOT_STARTED).is_none(),
-        "a refused launch was kept and started later"
-    );
-    let mut relaunched = host.launched("launch a");
+    // Typed once. A client the host had started by itself would have this refused.
+    host.command("launch a");
+    let mut relaunched = host.client_named("a");
     assert_eq!(answers_of(&mut relaunched), json!(["trust"]));
     relaunched.leave();
+    host.command("quit");
+    host.stopped();
+    assert_eq!(
+        host.started_in_all(),
+        ["a", "b", "a"],
+        "a refused launch was kept and started later"
+    );
+    assert_eq!(
+        host.times_said("the client named `a` is still connected"),
+        1,
+        "a refused launch was kept and started later"
+    );
 }
 
 /// A client that may not answer trust is not asked about a new session's directory. Its view says
@@ -2401,12 +2420,6 @@ fn a_client_without_trust_is_not_asked_about_trust_and_cannot_answer_it() {
     );
     let snapshot = client.event("session.view.initial");
     assert_eq!(snapshot["data"]["status"], "awaiting_trust", "{snapshot}");
-    assert!(
-        client
-            .within(NOT_STARTED, |message| message["event"] == "trust.request")
-            .is_none(),
-        "a client without trust was asked about trust"
-    );
     let refused = client.answered("trust.reply", json!({"session": session, "trusted": true}));
     assert_eq!(refused["error"]["code"], "not_allowed", "{refused}");
     let early = client.answered(
@@ -2414,6 +2427,15 @@ fn a_client_without_trust_is_not_asked_about_trust_and_cannot_answer_it() {
         message_ids::with_fresh(json!({"session": session, "prompt": "hello"})),
     );
     assert_eq!(early["error"]["code"], "bad_request", "{early}");
+    // The host writes to a client in order, so a question asked of it before that answer has been
+    // read by now.
+    assert!(
+        client
+            .within(Duration::ZERO, |message| message["event"]
+                == "trust.request")
+            .is_none(),
+        "a client without trust was asked about trust"
+    );
     client.leave();
 }
 
@@ -2440,17 +2462,20 @@ fn a_join_without_trust_is_not_asked_and_the_next_client_with_trust_is() {
     second.call("session.attach", json!({"session": session}));
     let snapshot = second.event("session.view.snapshot");
     assert_eq!(snapshot["data"]["status"], "awaiting_trust", "{snapshot}");
-    assert!(
-        second
-            .within(NOT_STARTED, |message| message["event"] == "trust.request")
-            .is_none(),
-        "a client without trust was sent the trust question"
-    );
     let early = second.answered(
         "turn.send",
         message_ids::with_fresh(json!({"session": session, "prompt": "hello"})),
     );
     assert_eq!(early["error"]["code"], "bad_request", "{early}");
+    // The host writes to a client in order, so a question sent to it before that answer has been
+    // read by now.
+    assert!(
+        second
+            .within(Duration::ZERO, |message| message["event"]
+                == "trust.request")
+            .is_none(),
+        "a client without trust was sent the trust question"
+    );
     second.leave();
 
     let mut third = host.launched("launch a");
@@ -2734,8 +2759,10 @@ fn a_send_from_each_attached_client_starts_one_turn_and_the_other_is_refused_as_
     assert_eq!(busy["error"]["code"], "turn_in_flight", "{busy}");
     release.send(()).unwrap();
     b.until(|said| said["event"] == "turn.done" && said["session"] == session.as_str());
+    // A second turn would start apart from the refusal, and nothing signals that none did, so
+    // watch the model for a short time.
     assert!(
-        reached.recv_timeout(NOT_STARTED).is_err(),
+        reached.recv_timeout(NO_SECOND_TURN).is_err(),
         "a second turn reached the model"
     );
     a.leave();
@@ -3436,8 +3463,9 @@ fn a_line_that_is_not_yes_declines_and_quit_stops_the_host() {
     host.stopped();
 
     assert_eq!(kept_records(&scratch), Vec::<PathBuf>::new());
-    assert!(
-        host.client_within(NOT_STARTED).is_none(),
+    assert_eq!(
+        host.started_in_all(),
+        Vec::<String>::new(),
         "a client started"
     );
 }
@@ -3455,8 +3483,9 @@ fn the_input_ending_at_the_startup_question_stops_the_host_with_nothing_kept() {
     host.stopped();
 
     assert_eq!(kept_records(&scratch), Vec::<PathBuf>::new());
-    assert!(
-        host.client_within(NOT_STARTED).is_none(),
+    assert_eq!(
+        host.started_in_all(),
+        Vec::<String>::new(),
         "a client started"
     );
 }
@@ -3482,8 +3511,11 @@ fn the_clients_start_only_after_the_last_workspace_is_answered() {
             heard.push(line);
         }
         assert!(heard.contains(&shown), "{shown}: {heard:?}");
-        assert!(
-            host.client_within(NOT_STARTED).is_none(),
+        // The host says it is starting a client before it does, on the same output as the
+        // question, so a start made before the question has been read by now.
+        assert_eq!(
+            host.started_so_far(),
+            Vec::<String>::new(),
             "a client started before {shown} was answered"
         );
         host.command("n");

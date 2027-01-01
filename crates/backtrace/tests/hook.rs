@@ -74,13 +74,23 @@ fn a_panic_leaves_one_report_and_sends_nothing() {
         "the hook that was installed first did not run"
     );
 
-    // Long enough for a thread that was going to send to have connected.
+    // A send that never happens raises no event, so the socket is watched for long enough that a
+    // thread that was going to send would have connected.
     let deadline = Instant::now() + Duration::from_millis(500);
     while Instant::now() < deadline {
         assert!(
             endpoint.accept().is_err(),
             "a request was made while or after the process panicked"
         );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    // The control: the same socket does report a connection, so the window above was watching
+    // one that could.
+    let _own = std::net::TcpStream::connect(endpoint.local_addr().unwrap()).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while endpoint.accept().is_err() {
+        assert!(Instant::now() < deadline, "the socket accepts nothing");
         std::thread::sleep(Duration::from_millis(20));
     }
 }
