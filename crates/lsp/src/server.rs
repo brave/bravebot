@@ -6651,9 +6651,9 @@ done
     /// LSP-7: a read-only request a server cancels while it loads is put again, so the question is
     /// answered once the server can answer it, whichever of the two codes it used.
     ///
-    /// Rejects: answering `ContentModified` as nothing found on the first reply, which is what a
-    /// planner read as "no references" while the index was moving; and leaving `ServerCancelled` a
-    /// failure, which is a failed planner round for a request nobody ran.
+    /// Rejects: answering `ContentModified` as nothing found on the first reply, which a planner
+    /// reads as "no references" while the index is moving; and leaving `ServerCancelled` a failure,
+    /// which is a failed planner round for a request nobody ran.
     #[cfg(unix)]
     #[test]
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
@@ -6723,8 +6723,8 @@ done
     }
 
     /// LSP-7: the window ends the retries when the count has not. Five hundred sends are allowed
-    /// here and the window holds the request to a few, so a request is not kept going by a server
-    /// that keeps cancelling it.
+    /// here and the window holds the request to far fewer, so a request is not kept going by a
+    /// server that keeps cancelling it.
     ///
     /// The count is asserted as a bound and not as a number, since how many sends fit in a window
     /// depends on how fast the machine answers; at least two shows the retry ran, and far fewer than
@@ -6737,7 +6737,7 @@ done
     fn the_retry_window_ends_the_retries_before_the_attempts_do() {
         let (_launching, scratch, _file) = a_workspace_a_server_rejects(RETRY_WINDOW);
         let (mut server, file) =
-            a_retrying_server(&scratch, -32802, 1000, 500, Duration::from_millis(400));
+            a_retrying_server(&scratch, -32802, 1000, 500, Duration::from_secs(3));
 
         let refused = server.ask(&definition_in(file.to_str().expect("a utf-8 path")));
 
@@ -6748,8 +6748,8 @@ done
         let sent = requests_counted(&scratch, "definitions");
         assert!(sent >= 2, "the request was put again, sent {sent} times");
         assert!(
-            sent < 30,
-            "the window of 400 ms held the request to {sent} sends of the 500 allowed"
+            sent < 200,
+            "the window of 3 s held the request to {sent} sends of the 500 allowed"
         );
     }
 

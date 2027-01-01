@@ -515,7 +515,7 @@ first, is sent at most five times (the pull request for diagnostics is not one o
 [LSP-12](#LSP-12) says what a cancelled one is), no send is started once the pause before it would end after
 about six seconds from the first, and the pause between sends is 1.25 seconds. Every other
 outcome ends it at once: a result, any other code, a timeout, a server that exited. A request that
-is still cancelled when the sends are spent ends as it did before there was a retry: `ContentModified`
+is still cancelled when the sends are spent ends according to its code: `ContentModified`
 is nothing found, marked partial only where the index has not settled (see
 [Known costs](#known-costs)), and `ServerCancelled` is the failure
 [LSP-2](#LSP-2) already keeps it, in this crate's words ([LSP-5](#LSP-5)). The decision to send
