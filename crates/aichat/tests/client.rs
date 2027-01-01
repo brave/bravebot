@@ -179,6 +179,16 @@ fn serve_stream(frames: Vec<String>) -> (String, mpsc::Receiver<Captured>) {
 /// frames reach the client in whatever grouping the network chose, and a test that assumed one
 /// read per frame would pass or fail on that.
 fn serve_stream_paced(frames: Vec<String>, pause: std::time::Duration) -> String {
+    serve_stream_telling(frames, pause).0
+}
+
+/// [`serve_stream_paced`], saying each time a frame has been written, for a test that acts while
+/// the server is quiet.
+fn serve_stream_telling(
+    frames: Vec<String>,
+    pause: std::time::Duration,
+) -> (String, mpsc::Receiver<()>) {
+    let (written, writes) = mpsc::channel();
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
     let port = listener.local_addr().expect("addr").port();
 
@@ -216,12 +226,30 @@ fn serve_stream_paced(frames: Vec<String>, pause: std::time::Duration) -> String
             for frame in &frames {
                 let _ = stream.write_all(frame.as_bytes());
                 let _ = stream.flush();
+                #[expect(clippy::let_underscore_must_use, reason = "no test may be listening")]
+                let _ = written.send(());
                 thread::sleep(pause);
             }
         }
     });
 
-    format!("http://127.0.0.1:{port}")
+    (format!("http://127.0.0.1:{port}"), writes)
+}
+
+/// Stop the turn once the server has written a frame and gone quiet.
+///
+/// Nothing reports that the client has read the frame and is waiting for the next, so a short pause
+/// follows. It is counted from the write, so the time the client takes to connect and send is not
+/// part of it.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn cancel_once_quiet(written: mpsc::Receiver<()>, cancel: Cancel) {
+    thread::spawn(move || {
+        written
+            .recv_timeout(Duration::from_secs(60))
+            .expect("the server wrote a frame");
+        thread::sleep(Duration::from_millis(200));
+        cancel.cancel();
+    });
 }
 
 /// A gateway that sends the model's working in `reasoning_content` beside its text has that working
@@ -279,8 +307,9 @@ fn the_thinking_a_gateway_sends_reaches_progress_and_never_the_reply() {
 /// A server that takes the request and never answers it, holding the connection open.
 ///
 /// What an endpoint under load looks like from here: the request has gone, the socket is up, and
-/// nothing has come back, not even a status line.
-fn serve_but_never_answer() -> String {
+/// nothing has come back, not even a status line. The receiver is told when a request has arrived.
+fn serve_but_never_answer() -> (String, mpsc::Receiver<()>) {
+    let (arrived, arrivals) = mpsc::channel();
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
     let port = listener.local_addr().expect("addr").port();
 
@@ -289,6 +318,8 @@ fn serve_but_never_answer() -> String {
             let mut reader = BufReader::new(stream.try_clone().expect("clone"));
             let mut line = String::new();
             let _ = reader.read_line(&mut line);
+            #[expect(clippy::let_underscore_must_use, reason = "no test may be listening")]
+            let _ = arrived.send(());
             // Held rather than dropped: a connection that closed would be answered as one that
             // died, and this is a connection that is up and quiet.
             thread::spawn(move || {
@@ -298,7 +329,7 @@ fn serve_but_never_answer() -> String {
         }
     });
 
-    format!("http://127.0.0.1:{port}")
+    (format!("http://127.0.0.1:{port}"), arrivals)
 }
 
 /// What the server does with one connection.
@@ -829,7 +860,7 @@ fn a_response_without_content_is_an_error() {
 #[test]
 fn a_stop_does_not_wait_for_the_model_to_start_writing() {
     // Answers the request, then says nothing for far longer than anybody would wait.
-    let endpoint = serve_stream_paced(
+    let (endpoint, written) = serve_stream_telling(
         vec![frame(r#"{"choices":[{"delta":{"content":"hello"}}]}"#)],
         Duration::from_secs(30),
     );
@@ -850,11 +881,7 @@ fn a_stop_does_not_wait_for_the_model_to_start_writing() {
 
     // Pressed while the reply is still being waited for, from a thread of its own because the
     // call below is what a person would be pressing it at.
-    let stopping = cancel.clone();
-    thread::spawn(move || {
-        thread::sleep(Duration::from_millis(200));
-        stopping.cancel();
-    });
+    cancel_once_quiet(written, cancel.clone());
 
     let started = std::time::Instant::now();
     let error = client
@@ -874,8 +901,9 @@ fn a_stop_does_not_wait_for_the_model_to_start_writing() {
 /// the first byte happen inside one call that cannot be asked to return. Left there, a stop could
 /// not be noticed until the endpoint answered or the ten-minute bound on a reply ran out.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_stop_does_not_wait_for_an_endpoint_that_has_not_answered() {
-    let endpoint = serve_but_never_answer();
+    let (endpoint, arrivals) = serve_but_never_answer();
     let config = config_for(&endpoint);
     let egress = Egress::new();
     let mut sink = RecordingSink::new();
@@ -891,9 +919,12 @@ fn a_stop_does_not_wait_for_an_endpoint_that_has_not_answered() {
     let mut client = AichatClient::new(&config, &egress).with_cancel(cancel.clone());
     let request = ChatRequest::new(DEFAULT_MODEL, vec![Message::user("hi")]);
 
+    // The request has arrived and nothing will come back, so this is the wait the stop is for.
     let stopping = cancel.clone();
     thread::spawn(move || {
-        thread::sleep(Duration::from_millis(200));
+        arrivals
+            .recv_timeout(Duration::from_secs(60))
+            .expect("the request arrived");
         stopping.cancel();
     });
 
@@ -5185,6 +5216,7 @@ fn a_rate_limit_with_no_wait_pauses_on_the_longer_schedule() {
 /// BACKEND-54: a stop lands in the middle of the longer wait and ends it at once, as it ends any
 /// pause, without a request after it.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn a_stop_ends_the_wait_after_a_rate_limit_with_no_wait() {
     let (endpoint, received) = serve_attempts(vec![Attempt::Status(429), a_reply()]);
     let config = config_for(&endpoint);
@@ -5199,9 +5231,15 @@ fn a_stop_ends_the_wait_after_a_rate_limit_with_no_wait() {
     .expect("policy");
     let cancel = Cancel::new();
     let stopper = cancel.clone();
-    std::thread::spawn(move || {
+    // Counted from the request that is refused, so the stop cannot land before it is sent. Nothing
+    // reports that the wait has begun, so a short pause follows.
+    let stopping = std::thread::spawn(move || {
+        received
+            .recv_timeout(Duration::from_secs(60))
+            .expect("the request that is rate limited");
         std::thread::sleep(Duration::from_millis(300));
         stopper.cancel();
+        received
     });
     // Eighty seconds is the first wait of the schedule at a ten second base.
     let mut client = AichatClient::new(&config, &egress)
@@ -5220,7 +5258,12 @@ fn a_stop_ends_the_wait_after_a_rate_limit_with_no_wait() {
         started.elapsed()
     );
     assert!(matches!(error, ChatError::Cancelled), "{error:?}");
-    assert_eq!(received.try_iter().count(), 1);
+    let received = stopping.join().expect("the stop was sent");
+    assert_eq!(
+        received.try_iter().count(),
+        0,
+        "a request followed the stop"
+    );
 }
 
 /// A server that answers a whole reply as `pieces`, `pause` apart, after its headers.
@@ -9000,7 +9043,7 @@ fn a_responses_stream_that_stops_short_is_asked_again_and_hands_on_no_unfinished
 /// yet. A stop checked only between chunks would wait for the first word.
 #[test]
 fn a_stop_does_not_wait_for_a_responses_model_to_start_writing() {
-    let endpoint = serve_stream_paced(
+    let (endpoint, written) = serve_stream_telling(
         vec![sse(
             "response.created",
             serde_json::json!({"response": {"status": "in_progress"}}),
@@ -9014,11 +9057,7 @@ fn a_stop_does_not_wait_for_a_responses_model_to_start_writing() {
 
     let cancel = Cancel::new();
     let mut client = responses_client(&egress, &provider, "a-model").with_cancel(cancel.clone());
-    let stopping = cancel.clone();
-    thread::spawn(move || {
-        thread::sleep(Duration::from_millis(200));
-        stopping.cancel();
-    });
+    cancel_once_quiet(written, cancel.clone());
 
     let started = std::time::Instant::now();
     let error = client
@@ -12282,7 +12321,7 @@ fn an_ollama_reply_the_ceiling_stopped_is_kept_and_said_to_be_cut_off() {
 /// on this machine can be minutes.
 #[test]
 fn a_stop_does_not_wait_for_an_ollama_model_to_start_writing() {
-    let endpoint = serve_stream_paced(
+    let (endpoint, written) = serve_stream_telling(
         vec![ndjson(
             serde_json::json!({"message": {"role": "assistant", "content": ""}, "done": false}),
         )],
@@ -12295,11 +12334,7 @@ fn a_stop_does_not_wait_for_an_ollama_model_to_start_writing() {
 
     let cancel = Cancel::new();
     let mut client = ollama_client(&egress, &provider).with_cancel(cancel.clone());
-    let stopping = cancel.clone();
-    thread::spawn(move || {
-        thread::sleep(Duration::from_millis(200));
-        stopping.cancel();
-    });
+    cancel_once_quiet(written, cancel.clone());
 
     let started = std::time::Instant::now();
     let error = client
