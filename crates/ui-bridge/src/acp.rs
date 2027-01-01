@@ -579,6 +579,7 @@ impl Acp {
                 return;
             }
             Call::NewSession => self.new_session(&params),
+            Call::ForkSession => self.fork_session(&params),
             Call::SetMode => self.set_mode(&params),
             Call::SetConfigOption => self.set_config_option(&params),
             Call::Prompt => {
@@ -593,7 +594,7 @@ impl Acp {
             .as_ref()
             .ok()
             .and_then(|result| result["sessionId"].as_str())
-            .filter(|_| call == Call::NewSession && self.slash_commands)
+            .filter(|_| matches!(call, Call::NewSession | Call::ForkSession) && self.slash_commands)
             .map(str::to_string);
         let mut shared = self.lock();
         shared.reply(id, outcome);
@@ -726,72 +727,56 @@ impl Acp {
     }
 
     fn new_session(&mut self, params: &Value) -> Result<Value, (i64, String)> {
-        let named = params.get("cwd").and_then(Value::as_str);
-        // On Windows a share is an absolute path, and asking the file system about one connects
-        // to its host, so it is refused from its text before anything is asked.
-        if named.is_some_and(bravebot_filetype::network_path::is_network_path) {
-            return Err((
-                INVALID_PARAMS,
-                "`cwd` must not be a network path".to_string(),
-            ));
-        }
-        let cwd = named
-            .filter(|cwd| Path::new(cwd).is_absolute())
-            .ok_or((INVALID_PARAMS, "`cwd` must be an absolute path".to_string()))?;
+        let cwd = cwd_of(params)?;
         let mut session_params = json!({ "directory": cwd });
-        // Opened the way `--add-dir` opens one (ACP-9): reachable, and vouched for by nobody. An
-        // editor's own workspace roots, never a file in the checkout, so there is nothing here to
-        // read before the list is passed on. An entry that is not an absolute path to an existing
-        // directory is refused, as a link `session/new` cannot carry is (ACP-2).
-        if let Some(listed) = params.get("additionalDirectories") {
-            let directories = listed
-                .as_array()
-                .ok_or((
-                    INVALID_PARAMS,
-                    "`additionalDirectories` must be a list of strings".to_string(),
-                ))?
-                .iter()
-                .map(|entry| {
-                    let not_absolute = || {
-                        (
-                            INVALID_PARAMS,
-                            "every entry of `additionalDirectories` must be an absolute path"
-                                .to_string(),
-                        )
-                    };
-                    let path = entry.as_str().ok_or_else(not_absolute)?;
-                    // From the text, before the file system is asked, by the policy a settings
-                    // file's names are held to: this machine's own share is refused with the rest,
-                    // since what an editor sends is not a name a person typed here (ACP-9,
-                    // TRUST-18). The workspace decides, and this only words it as invalid params.
-                    if let Err(refused) =
-                        bravebot_agent::workspace::refuse_network_path_from_settings(path)
-                    {
-                        return Err((
-                            INVALID_PARAMS,
-                            format!(
-                                "an entry of `additionalDirectories` was refused: {}",
-                                refused.describe(path)
-                            ),
-                        ));
-                    }
-                    if !Path::new(path).is_absolute() {
-                        return Err(not_absolute());
-                    }
-                    Ok(path.to_string())
-                })
-                .collect::<Result<Vec<_>, _>>()?;
+        if let Some(directories) = additional_directories(params)? {
             session_params["directories"] = json!(directories);
         }
         // Servers the editor lists are not started: a server is declared in a person's own
         // directory and asked about before it starts, and an editor's list is neither.
         let made = self.call("session.new", session_params).map_err(failed)?;
+        Ok(self.held_session(cwd, &made))
+    }
+
+    /// `session/fork` (ACP-28): a second session holding the conversation of one open here. The
+    /// folders it opens beside `cwd` are the ones this request lists, and none of the source's
+    /// come by themselves.
+    fn fork_session(&mut self, params: &Value) -> Result<Value, (i64, String)> {
+        let source = params
+            .get("sessionId")
+            .and_then(Value::as_str)
+            .ok_or((INVALID_PARAMS, "`sessionId` is required".to_string()))?;
+        let cwd = cwd_of(params)?;
+        let directories = additional_directories(params)?.unwrap_or_default();
+        match self.lock().sessions.get(source) {
+            None => return Err((INVALID_PARAMS, "unknown session".to_string())),
+            Some(held) if held.prompt.is_some() => {
+                return Err((INVALID_PARAMS, "a prompt is already running".to_string()));
+            }
+            Some(_) => {}
+        }
+        // Not a method of the bridge's protocol, which names where to cut and takes no folders.
+        let made = self
+            .bridge
+            .fork_whole(source, cwd, directories)
+            // A turn the adapter has stopped waiting for can still be ending (ACP-24), which is
+            // the editor asking too soon rather than a fault here.
+            .map_err(|failure| match failure.code {
+                crate::protocol::ErrorCode::TurnInFlight => (INVALID_PARAMS, failure.message),
+                _ => failed(failure),
+            })?;
+        Ok(self.held_session(cwd, &made))
+    }
+
+    /// Hold what the adapter keeps for the session the bridge has just made in `cwd`, and say what
+    /// the editor is told of it. It starts asking, with nothing sent and nothing pending.
+    fn held_session(&mut self, cwd: &str, made: &Value) -> Value {
         let handle = made["session"].as_str().unwrap_or_default().to_string();
         // The bridge opens the session asking, where the person's own settings would open a
         // window's in auto (AUTO-1). An editor's modes are asking, accepting edits and planning, the
         // editor is the person who answers its questions (ACP-5), and it is not offered auto to move
         // back to.
-        let opening_notes = opening_notes_of(&made);
+        let opening_notes = opening_notes_of(made);
         // The models the person's roster offers for this directory, which are the values the
         // `model` option takes (ACP-14). Asked of the services the model picker asks, so a person
         // sees the same list in an editor as in a window. A roster that could not be read leaves
@@ -828,11 +813,11 @@ impl Acp {
         };
         let options = held.config_options();
         shared.sessions.insert(handle.clone(), held);
-        Ok(json!({
+        json!({
             "sessionId": handle,
             "modes": modes("ask"),
             "configOptions": options,
-        }))
+        })
     }
 
     fn set_mode(&mut self, params: &Value) -> Result<Value, (i64, String)> {
@@ -1196,7 +1181,7 @@ fn initialized(params: &Value, sign_in: &[Way]) -> Value {
             "loadSession": false,
             "promptCapabilities": { "image": true, "audio": false, "embeddedContext": false },
             "mcpCapabilities": { "http": false, "sse": false },
-            "sessionCapabilities": { "additionalDirectories": {} },
+            "sessionCapabilities": { "additionalDirectories": {}, "fork": {} },
             "auth": { "status": {} },
             "_meta": { "bravebot/promptIdempotency": true },
         },
@@ -1209,7 +1194,76 @@ fn initialized(params: &Value, sign_in: &[Way]) -> Value {
     })
 }
 
-/// What a new session says at its first prompt, from the reply to `session.new`: the settings
+/// The `cwd` of a request that opens a session: absolute, and refused from its text where it is a
+/// network path.
+fn cwd_of(params: &Value) -> Result<&str, (i64, String)> {
+    let named = params.get("cwd").and_then(Value::as_str);
+    // On Windows a share is an absolute path, and asking the file system about one connects
+    // to its host, so it is refused from its text before anything is asked.
+    if named.is_some_and(bravebot_filetype::network_path::is_network_path) {
+        return Err((
+            INVALID_PARAMS,
+            "`cwd` must not be a network path".to_string(),
+        ));
+    }
+    named
+        .filter(|cwd| Path::new(cwd).is_absolute())
+        .ok_or((INVALID_PARAMS, "`cwd` must be an absolute path".to_string()))
+}
+
+/// The `additionalDirectories` a request lists, if it lists any.
+///
+/// Opened the way `--add-dir` opens one (ACP-9): reachable, and vouched for by nobody. An
+/// editor's own workspace roots, never a file in the checkout, so there is nothing here to
+/// read before the list is passed on. An entry that is not an absolute path to an existing
+/// directory is refused, as a link `session/new` cannot carry is (ACP-2).
+fn additional_directories(params: &Value) -> Result<Option<Vec<String>>, (i64, String)> {
+    // The schema reads `null` as the list left out.
+    let Some(listed) = params
+        .get("additionalDirectories")
+        .filter(|listed| !listed.is_null())
+    else {
+        return Ok(None);
+    };
+    listed
+        .as_array()
+        .ok_or((
+            INVALID_PARAMS,
+            "`additionalDirectories` must be a list of strings".to_string(),
+        ))?
+        .iter()
+        .map(|entry| {
+            let not_absolute = || {
+                (
+                    INVALID_PARAMS,
+                    "every entry of `additionalDirectories` must be an absolute path".to_string(),
+                )
+            };
+            let path = entry.as_str().ok_or_else(not_absolute)?;
+            // From the text, before the file system is asked, by the policy a settings
+            // file's names are held to: this machine's own share is refused with the rest,
+            // since what an editor sends is not a name a person typed here (ACP-9,
+            // TRUST-18). The workspace decides, and this only words it as invalid params.
+            if let Err(refused) = bravebot_agent::workspace::refuse_network_path_from_settings(path)
+            {
+                return Err((
+                    INVALID_PARAMS,
+                    format!(
+                        "an entry of `additionalDirectories` was refused: {}",
+                        refused.describe(path)
+                    ),
+                ));
+            }
+            if !Path::new(path).is_absolute() {
+                return Err(not_absolute());
+            }
+            Ok(path.to_string())
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .map(Some)
+}
+
+/// What a new session says at its first prompt, from the reply to `session.new` or a fork's: the settings
 /// rules the session opened under, and, for a session that opened with quarantine off, the notice
 /// that says so. The value is the bridge's boolean, read from the home setting when the session
 /// opened.
@@ -6120,6 +6174,30 @@ mod tests {
             gone: false,
         }));
         (shared, written)
+    }
+
+    /// ACP-28: a source with no prompt waiting and a turn still ending, which a cancel leaves, is
+    /// refused with invalid parameters, and no session is made of it.
+    ///
+    /// Rejects the bridge's refusal passed on as an internal error, and a fork cut beside the turn.
+    #[expect(
+        clippy::expect_used,
+        reason = "a fork made here is the failure under test"
+    )]
+    #[test]
+    fn a_fork_of_a_session_whose_turn_is_still_ending_is_invalid_parameters() {
+        let project = std::env::temp_dir();
+        let mut acp = Acp::new(Box::new(|_| {}), Box::new(|| {}), None);
+        let source = acp.bridge.mint_running(project.clone());
+        acp.lock()
+            .sessions
+            .insert(source.clone(), Session::default());
+        let (code, message) = acp
+            .fork_session(&json!({ "sessionId": source, "cwd": project }))
+            .expect_err("a turn is running in the source");
+        assert_eq!(code, INVALID_PARAMS, "{message}");
+        assert!(message.contains("a turn is running"), "{message}");
+        assert_eq!(acp.lock().sessions.len(), 1);
     }
 
     /// ACP-17: `initialize` reads `session.compaction` and `session.notices` as objects under

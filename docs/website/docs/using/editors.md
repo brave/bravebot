@@ -201,10 +201,26 @@ Keys are kept while the program runs, up to 4096 in a session. After that a new 
 you need a new session. Closing the editor ends the program and forgets them. The top-level
 `idempotencyKey` of protocol version 2 is not read, since Brave Bot speaks version 1.
 
+## Forking a session
+
+An editor that shows a fork action can branch a conversation to try another approach. Brave Bot
+says it can with `agentCapabilities.sessionCapabilities.fork`, and the editor asks with
+`session/fork`. The new session holds the whole conversation of the one it came from, under the same
+title, and what you say in either is not seen by the other. The editor is not sent the earlier
+messages again.
+
+The fork starts in `ask` mode, whatever mode the first session is in, with your answer to the trust
+question for the directory and the commands you told it to remember. It does not take the model or
+effort level you picked, an approval of a secret file, or the other workspace roots unless the editor
+lists them again. Its spend starts at nothing.
+
+You can fork a session this editor connection has open, once it has finished a prompt and while none
+is running, in the same directory. The fork is saved with its first prompt.
+
 ## Several workspace roots
 
 Where the editor has more than one workspace root, it sends one as the session's directory and
-the rest in `session/new`'s `additionalDirectories`. Each of those is opened the same way
+the rest in `session/new`'s, or `session/fork`'s, `additionalDirectories`. Each of those is opened the same way
 `--add-dir` opens one on the command line: reachable for the session, but nothing in it is
 vouched for, so a write there is still asked about as any write outside the session's directory
 is. An entry that is not an absolute path to a directory that exists refuses the whole session

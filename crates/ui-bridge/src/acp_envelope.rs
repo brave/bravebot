@@ -18,6 +18,7 @@ pub(crate) enum Call {
     Authenticate,
     AuthStatus,
     NewSession,
+    ForkSession,
     SetMode,
     SetConfigOption,
     Prompt,
@@ -107,6 +108,16 @@ const REQUESTS: &[(&str, Call, &[Param])] = &[
         "session/new",
         Call::NewSession,
         &[
+            required("cwd", Kind::Text),
+            optional("mcpServers", Kind::List),
+            optional("additionalDirectories", Kind::List),
+        ],
+    ),
+    (
+        "session/fork",
+        Call::ForkSession,
+        &[
+            required("sessionId", Kind::Text),
             required("cwd", Kind::Text),
             optional("mcpServers", Kind::List),
             optional("additionalDirectories", Kind::List),
@@ -484,6 +495,15 @@ mod tests {
             (
                 "session/new",
                 json!({"cwd": "/p", "mcpServers": [], "additionalDirectories": []}),
+            ),
+            (
+                "session/fork",
+                json!({
+                    "sessionId": "s1",
+                    "cwd": "/p",
+                    "mcpServers": [],
+                    "additionalDirectories": [],
+                }),
             ),
             (
                 "session/set_mode",

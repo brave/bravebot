@@ -54,7 +54,7 @@ prompt capabilities for text, links and images. It does not call the editor's fi
 methods, so bytes an editor holds reach the agent only as a prompt or an attachment. The options of
 [ACP-14](#ACP-14) are not
 a capability: the agent advertises nothing for them, and an editor reads them from the reply to
-`session/new`. The agent reads these capabilities of the editor from `initialize`: `elicitation.form`,
+`session/new`, or to `session/fork` ([ACP-28](#ACP-28)). The agent reads these capabilities of the editor from `initialize`: `elicitation.form`,
 with which it puts the planner's own questions to the editor as forms ([ACP-16](#ACP-16));
 `session.compaction` and `session.notices` ([ACP-17](#ACP-17)); `session.agents`
 ([ACP-22](#ACP-22)); and `auth.terminal`, which decides how the sign-in methods are offered
@@ -101,7 +101,7 @@ file, both on the footing those gestures have ([pasting.md](pasting.md),
 a message of its own, and nothing from it enters the words the editor sent. A link to anything but
 a local file, a link to a file on another host, an embedded resource and audio are refused with
 invalid parameters before a turn starts, because the only way to carry them would be to put their
-bytes in the words. A list of MCP servers in `session/new` is not acted on, since a server is
+bytes in the words. A list of MCP servers in `session/new` or `session/fork` is not acted on, since a server is
 declared in a person's own directory and asked about before it starts.
 
 `verified-by: bravebot_ui_bridge::acp::what_an_editor_attaches_is_carried_as_a_paste_and_a_drop_are`
@@ -258,8 +258,8 @@ that is refused, and one naming the mode the session is already in, tell the edi
 
 The agent advertises `agentCapabilities.sessionCapabilities.additionalDirectories` as an empty
 object, so an editor with several workspace roots may send every one of them and not only the
-`cwd` it names as the session's directory. An editor sends the rest as `session/new`'s
-`additionalDirectories`, a list of absolute paths; each is opened the way `--add-dir` opens one
+`cwd` it names as the session's directory. An editor sends the rest as `session/new`'s, or
+`session/fork`'s ([ACP-28](#ACP-28)), `additionalDirectories`, a list of absolute paths; each is opened the way `--add-dir` opens one
 ([CLI-11](cli.md#CLI-11)): reachable for the rest of the session, and vouched for by nobody, so
 the trust question answers for `cwd` alone ([ACP-5](#ACP-5)) and a write anywhere in the rest is
 still asked about as a write outside `cwd` is asked about elsewhere. An entry that is not an
@@ -419,7 +419,8 @@ not read for it, which `doctor` says where the file names it ([backends.md](back
 `permissions.startInAuto`, [AUTO-1](auto-mode.md#AUTO-1)). It is read once when the server starts.
 
 **The advertisement.** With the setting on, the agent sends one `available_commands_update` for a
-session, immediately after the `session/new` reply that names its `sessionId`, and not again. The
+session, immediately after the `session/new` or `session/fork` reply that names its `sessionId`, and
+not again. The
 list is closed and held in code: `compact`, with an input hint for its optional focus, and `status`, which takes no input. A command
 that takes a path, changes a model or a mode, or widens what the session reaches (`add-dir`, `cd`,
 `model`, `mode`) is not in it. With the setting off, nothing is advertised, and the editor sees
@@ -491,7 +492,8 @@ field is empty, as the emptiness check of `say()` is.
 <a id="ACP-14"></a>
 ### ACP-14: an editor picks the model, the mode and the effort level of a session, and the picks are the session's alone
 
-**The options.** The reply to `session/new` carries `configOptions` beside `modes`. Each option is
+**The options.** The reply to `session/new`, and to `session/fork` ([ACP-28](#ACP-28)), carries
+`configOptions` beside `modes`. Each option is
 a `select` with an `id`, a `name`, a `category`, a `currentValue` and the `options` it takes, each
 of those a `value` and a `name`. The ids are fixed words and the names are sentences of the
 catalog; a model's name is the roster's, cut as any name is ([ACP-6](#ACP-6)). There are three:
@@ -970,6 +972,7 @@ member the table does not name is not checked, so `_meta` and other additions pa
 | `authenticate` | request | `methodId` string | |
 | `auth/status` | request | | |
 | `session/new` | request | `cwd` string | `mcpServers` list, `additionalDirectories` list |
+| `session/fork` | request | `sessionId`, `cwd` strings | `mcpServers` list, `additionalDirectories` list |
 | `session/set_mode` | request | `sessionId`, `modeId` strings | |
 | `session/set_config_option` | request | `sessionId`, `configId`, `value` strings | |
 | `session/prompt` | request | `sessionId` string, `prompt` list | |
@@ -1165,3 +1168,54 @@ checkout holds.
 `verified-by: bravebot_ui_bridge::acp_status::a_lapsed_or_unreadable_way_is_not_listed`
 `verified-by: bravebot_cli::acp::acp_tells_an_idle_editor_of_a_key_stored_from_outside`
 `verified-by: bravebot_cli::acp::acp_reports_an_aws_session_and_says_when_authenticate_finds_it_lapsed`
+
+<a id="ACP-28"></a>
+### ACP-28: `session/fork` makes a second session holding the whole conversation of an open one
+
+The agent advertises `agentCapabilities.sessionCapabilities.fork` as an empty object.
+`session/fork` takes the `sessionId` of a session this connection holds and the `cwd` the new one
+works in, and may list `additionalDirectories` and `mcpServers`. It answers what `session/new`
+answers, with a new `sessionId`, and sends no `session/update` for anything said before the fork.
+
+**What the fork holds.** The conversation as the source holds it at that moment, not cut: every
+message with its labels, what compaction took out, and words copied from another program, which
+stay where they were ([sessions.md](sessions.md)). It keeps what a fork made in the
+desktop window keeps: the source's file decisions and answer to the trust question, a refusal
+included, the rules it was told, the commands vouched for ([RUN-9](tools/run.md#RUN-9)), and the
+names of the files its tools reached. It goes by the
+source's title, which the editor is sent with the fork's first save ([ACP-19](#ACP-19)).
+
+**What it does not hold.** It asks before it acts, whatever mode the source is in, and takes no
+model, effort or sandbox pick. Nothing waits for an answer in it, and no approval of a server or a
+secret file comes with it. It has no prompt running, no idempotency key
+([ACP-26](#ACP-26)), no rewind point and no checkout, and none of the rules copied for a checkout
+([checkouts.md](checkouts.md)). Its spend starts at nothing, as a desktop fork's does,
+so its usage updates carry no cost until it spends some ([ACP-18](#ACP-18)).
+
+**Its directory.** `cwd` is refused where `session/new` refuses it, and where it is not the
+source's directory, compared as the file system resolves both. The folders opened beside it are the
+ones this request lists, each as [ACP-9](#ACP-9) has it. A folder of the source's that the request
+does not list is not opened, and the fork keeps no rule that trusts anything beneath it, unless the
+folder holds the session's directory. A folder the request lists whose name now leads to another
+directory than the source opened is opened, and keeps no such rule either. A rule that distrusts a
+path stays.
+
+**Refusals.** Each is answered with invalid parameters and makes no session: a `sessionId` the
+connection does not hold, a source with a prompt running or a turn still ending, a source with no
+turn written down, and a `cwd` or a folder refused as above.
+
+The source is not written to. The fork's record is written with its first turn, so a fork that is
+never prompted leaves none.
+
+`verified-by: bravebot_ui_bridge::acp::the_agent_advertises_what_it_carries_and_nothing_more`
+`verified-by: bravebot_ui_bridge::acp::a_fork_carries_the_conversation_and_leaves_the_source_as_it_was`
+`verified-by: bravebot_ui_bridge::acp::a_fork_asks_whatever_its_sources_mode_and_keeps_a_refused_trust_answer`
+`verified-by: bravebot_ui_bridge::acp::a_fork_that_cannot_be_made_is_refused_and_makes_no_session`
+`verified-by: bravebot_ui_bridge::acp::a_fork_opens_only_the_folders_its_request_lists`
+`verified-by: bravebot_ui_bridge::acp::a_fork_keeps_a_command_its_source_vouched_for`
+`verified-by: bravebot_ui_bridge::acp::a_fork_is_told_what_a_new_session_is_told`
+`verified-by: bravebot_ui_bridge::acp::a_fork_is_titled_as_its_source_is_and_sends_its_own_usage`
+`verified-by: bravebot_ui_bridge::bridge::a_whole_fork_keeps_the_labels_and_name_and_none_of_what_only_the_source_holds`
+`verified-by: bravebot_ui_bridge::bridge::a_whole_fork_keeps_no_yes_beneath_a_folder_it_does_not_open`
+`verified-by: bravebot_ui_bridge::bridge::a_whole_fork_refuses_a_network_path_without_asking_the_file_system`
+`verified-by: bravebot_ui_bridge::checkouts::a_fork_starts_with_no_checkout_and_the_session_it_was_cut_from_keeps_its_own`

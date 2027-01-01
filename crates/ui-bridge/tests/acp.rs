@@ -1299,8 +1299,11 @@ fn the_agent_advertises_what_it_carries_and_nothing_more() {
     assert_eq!(prompts["audio"], false);
     assert_eq!(result["agentCapabilities"]["loadSession"], false);
     assert_eq!(result["authMethods"], json!([]));
-    assert!(
-        result["agentCapabilities"]["sessionCapabilities"]["additionalDirectories"].is_object(),
+    // ACP-9, ACP-28: these two of a session's capabilities and no other, `list` and `resume` among
+    // them.
+    assert_eq!(
+        result["agentCapabilities"]["sessionCapabilities"],
+        json!({"additionalDirectories": {}, "fork": {}}),
         "{result}"
     );
 }
@@ -5334,4 +5337,501 @@ fn a_form_waits_past_a_line_that_is_not_an_answer() {
         "{}",
         told(&sent[1])
     );
+}
+
+impl Editor {
+    /// The response to a `session/fork` of `session` into `cwd`, with `more` members besides.
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "each caller builds the value for this one call"
+    )]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn fork(&mut self, session: &str, cwd: &Path, more: Value) -> Value {
+        let mut params = json!({"sessionId": session, "cwd": cwd, "mcpServers": []});
+        for (name, value) in more.as_object().expect("members") {
+            params[name] = value.clone();
+        }
+        let id = self.request("session/fork", params);
+        self.response(id)
+    }
+
+    /// The id of a fork that has to be made.
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    fn forked(&mut self, session: &str, cwd: &Path, more: Value) -> String {
+        let response = self.fork(session, cwd, more);
+        response["result"]["sessionId"]
+            .as_str()
+            .unwrap_or_else(|| panic!("no fork was made: {response}"))
+            .to_string()
+    }
+
+    /// The response to `prompt`, allowing every question put before it, and those questions.
+    fn allowing_until(&mut self, prompt: u64) -> (Value, Vec<Value>) {
+        let mut questions = Vec::new();
+        loop {
+            let next = self.until(|message| {
+                message["method"] == "session/request_permission"
+                    || (message["id"] == json!(prompt) && message.get("method").is_none())
+            });
+            if next["method"] != "session/request_permission" {
+                return (next, questions);
+            }
+            self.send(json!({"jsonrpc": "2.0", "id": next["id"],
+                "result": {"outcome": selected("allow-once")}}));
+            questions.push(next);
+        }
+    }
+
+    /// The updates of `kind` sent for `session`.
+    fn of_session(&self, session: &str, kind: &str) -> Vec<&Value> {
+        self.seen
+            .iter()
+            .filter(|message| {
+                message["method"] == "session/update"
+                    && message["params"]["sessionId"] == session
+                    && message["params"]["update"]["sessionUpdate"] == kind
+            })
+            .collect()
+    }
+}
+
+/// The session records written for `project`, by file name.
+fn records(project: &Path) -> std::collections::BTreeMap<String, Vec<u8>> {
+    let store = bravebot_session::sessions::project_directory(project).unwrap();
+    std::fs::read_dir(store)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|kind| kind == "json"))
+        .map(|path| {
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            (name, std::fs::read(path).unwrap())
+        })
+        .collect()
+}
+
+/// ACP-28: a fork is a second session holding the source's whole conversation, so a turn on it
+/// sees what was said before, and a turn on the source afterwards sees nothing said on it. It
+/// replays nothing, answers what `session/new` answers, and writes a record of its own.
+///
+/// Rejects a fork that starts empty, one cut in front of the last prompt, one that writes into the
+/// source's record, and one that sends the history back as updates.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[test]
+fn a_fork_carries_the_conversation_and_leaves_the_source_as_it_was() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("fork-carries");
+    let (config, requests, server) = endpoint::endpoint(
+        vec![endpoint::answer(), endpoint::answer(), endpoint::answer()],
+        None,
+    );
+    let mut editor = Editor::on(&config.endpoint, &project);
+    let new = editor.request("session/new", json!({"cwd": project, "mcpServers": []}));
+    let new = editor.response(new)["result"].clone();
+    let source = new["sessionId"].as_str().expect("a session").to_string();
+    let prompt = editor.prompt(&source, text("apricot first"));
+    editor.allowing_until(prompt);
+    let before = records(&project);
+    assert_eq!(before.len(), 1, "{:?}", before.keys());
+
+    let reply = editor.fork(&source, &project, json!({}));
+    let reply = &reply["result"];
+    let fork = reply["sessionId"].as_str().expect("a fork").to_string();
+    assert_ne!(fork, source);
+    assert_eq!(reply["modes"]["currentModeId"], "ask", "{reply}");
+    assert_eq!(reply["configOptions"], new["configOptions"], "{reply}");
+
+    let prompt = editor.prompt(&fork, text("banana second"));
+    let (done, _) = editor.allowing_until(prompt);
+    assert_eq!(done["result"]["stopReason"], "end_turn", "{done}");
+    let after = records(&project);
+    assert_eq!(after.len(), 2, "{:?}", after.keys());
+    for (name, bytes) in &before {
+        assert_eq!(
+            after.get(name),
+            Some(bytes),
+            "the source's {name} was changed"
+        );
+    }
+    assert_eq!(editor.of_session(&fork, "agent_message_chunk").len(), 1);
+    assert_eq!(editor.of_session(&fork, "user_message_chunk").len(), 0);
+
+    let prompt = editor.prompt(&source, text("cherry third"));
+    editor.allowing_until(prompt);
+    server.join().unwrap();
+    let sent: Vec<String> = requests.try_iter().collect();
+    assert_eq!(sent.len(), 3);
+    assert!(
+        sent[1].contains("apricot first") && sent[1].contains("banana second"),
+        "{}",
+        sent[1]
+    );
+    assert!(
+        sent[2].contains("apricot first") && sent[2].contains("cherry third"),
+        "{}",
+        sent[2]
+    );
+    assert!(!sent[2].contains("banana second"), "{}", sent[2]);
+}
+
+/// ACP-28, ACP-5: a fork starts asking, whatever mode its source was in, and inherits the
+/// source's answer to the trust question, a refusal included, so the one question it puts is about
+/// the write.
+///
+/// Rejects a fork that is in its source's mode, which planning would refuse the write in; one
+/// asked about the folder again; and one that takes the refusal for a yes and writes unasked.
+#[test]
+fn a_fork_asks_whatever_its_sources_mode_and_keeps_a_refused_trust_answer() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("fork-mode");
+    let mut replies = vec![endpoint::answer()];
+    replies.extend(writing());
+    let (config, _requests, server) = endpoint::endpoint(replies, None);
+    let mut editor = Editor::on(&config.endpoint, &project);
+    let source = editor.session(&project);
+    let prompt = editor.prompt(&source, text("one"));
+    editor.answer_next(selected("reject-once"));
+    editor.response(prompt);
+    let mode = editor.request(
+        "session/set_mode",
+        json!({"sessionId": source, "modeId": "plan"}),
+    );
+    assert!(editor.response(mode)["result"].is_object());
+
+    let fork = editor.forked(&source, &project, json!({}));
+    let prompt = editor.prompt(&fork, text("write it"));
+    let (done, questions) = editor.allowing_until(prompt);
+    server.join().unwrap();
+    assert_eq!(done["result"]["stopReason"], "end_turn", "{done}");
+    assert_eq!(questions.len(), 1, "{questions:#?}");
+    assert_eq!(questions[0]["params"]["sessionId"], json!(fork));
+    assert!(
+        questions[0].to_string().contains("output.txt"),
+        "the fork was asked about something other than the write: {}",
+        questions[0]
+    );
+    assert!(project.join("output.txt").exists());
+}
+
+/// ACP-28, ACP-9: a fork that cannot be made is refused with invalid parameters and makes no
+/// session: an unknown source, one with no finished turn, a `cwd` that is not the source's
+/// directory or not a directory at all, a network path, a bad folder, and a source whose prompt is
+/// running. A link to the source's directory names that directory.
+///
+/// Rejects a fork that skips the directory check, one that compares the spellings, and one that
+/// makes the session before it looks: the fork that follows the refusals is the second session.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[test]
+fn a_fork_that_cannot_be_made_is_refused_and_makes_no_session() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("fork-refused");
+    let elsewhere = project.with_file_name("fork-refused-elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    let file = project.join("a-file");
+    std::fs::write(&file, "x").unwrap();
+    let (config, requests, server) =
+        endpoint::endpoint(vec![endpoint::answer(), "hold".to_string()], None);
+    let mut editor = Editor::on(&config.endpoint, &project);
+    let source = editor.session(&project);
+
+    let refused = |response: Value, why: &str| {
+        assert_eq!(response["error"]["code"], -32602, "{why}: {response}");
+        let message = response["error"]["message"].as_str().unwrap_or_default();
+        assert!(message.contains(why), "{why}: {response}");
+    };
+    refused(
+        editor.fork("nobody", &project, json!({})),
+        "unknown session",
+    );
+    refused(
+        editor.fork(&source, &project, json!({})),
+        "not been written down",
+    );
+
+    let prompt = editor.prompt(&source, text("one"));
+    editor.allowing_until(prompt);
+    requests.recv_timeout(endpoint::LIMIT).expect("a request");
+
+    refused(
+        editor.fork(&source, &elsewhere, json!({})),
+        "the directory of the session",
+    );
+    refused(
+        editor.fork(&source, Path::new("fork-refused"), json!({})),
+        "absolute path",
+    );
+    refused(editor.fork(&source, &file, json!({})), "is not a directory");
+    refused(
+        editor.fork(&source, &project.join("missing"), json!({})),
+        "is not a directory",
+    );
+    refused(
+        editor.fork(&source, Path::new("//server/share"), json!({})),
+        "`cwd` must not be a network path",
+    );
+    for (entry, why) in [
+        (json!(["beside"]), "absolute path"),
+        (json!([project.join("missing")]), "missing"),
+        (json!(["//server/share"]), "network or device path"),
+        (json!(elsewhere), "must be a list"),
+    ] {
+        refused(
+            editor.fork(&source, &project, json!({"additionalDirectories": entry})),
+            why,
+        );
+    }
+
+    let held = editor.prompt(&source, text("two"));
+    requests.recv_timeout(endpoint::LIMIT).expect("a request");
+    refused(editor.fork(&source, &project, json!({})), "already running");
+    editor.send(json!({"jsonrpc": "2.0", "method": "session/cancel",
+        "params": {"sessionId": source}}));
+    assert_eq!(editor.response(held)["result"]["stopReason"], "cancelled");
+
+    #[cfg(unix)]
+    let named = {
+        let link = project.with_file_name("fork-refused-link");
+        std::os::unix::fs::symlink(&project, &link).unwrap();
+        link
+    };
+    #[cfg(not(unix))]
+    let named = project.clone();
+    // Sessions are numbered as they are made, so a refusal that had made one would show here.
+    assert_eq!(editor.forked(&source, &named, json!({})), "s2");
+    // A fork no turn has run in has no record, so there is nothing of it to copy.
+    refused(
+        editor.fork("s2", &project, json!({})),
+        "not been written down",
+    );
+    assert_eq!(editor.forked(&source, &project, json!({})), "s3");
+    drop(server);
+}
+
+/// ACP-28, RUN-9: a command the person answered "Allow and remember" for in the source runs in a
+/// fork of it without being asked about again.
+///
+/// Rejects a fork that drops the source's remembered commands.
+#[cfg(unix)]
+#[test]
+fn a_fork_keeps_a_command_its_source_vouched_for() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("fork-remembered");
+    let listing = || endpoint::tool("run", json!({"command": "ls"}));
+    let (config, _requests, server) = endpoint::endpoint(
+        vec![
+            listing(),
+            endpoint::answer(),
+            listing(),
+            endpoint::answer(),
+            listing(),
+            endpoint::answer(),
+        ],
+        None,
+    );
+    let mut editor = Editor::on(&config.endpoint, &project);
+    let source = editor.session(&project);
+
+    let prompt = editor.prompt(&source, text("list"));
+    // The directory is left untrusted, and the command is remembered.
+    editor.answer_next(selected("reject-once"));
+    let asked = editor.answer_next(selected("allow-always"));
+    assert!(asked.to_string().contains("Allow and remember"), "{asked}");
+    editor.response(prompt);
+    let prompt = editor.prompt(&source, text("list again"));
+    let (done, questions) = editor.allowing_until(prompt);
+    assert_eq!(done["result"]["stopReason"], "end_turn", "{done}");
+    assert_eq!(
+        questions,
+        Vec::<Value>::new(),
+        "the source forgot the command"
+    );
+
+    let fork = editor.forked(&source, &project, json!({}));
+    let prompt = editor.prompt(&fork, text("list in the fork"));
+    let (done, questions) = editor.allowing_until(prompt);
+    server.join().unwrap();
+    assert_eq!(done["result"]["stopReason"], "end_turn", "{done}");
+    assert_eq!(
+        questions,
+        Vec::<Value>::new(),
+        "the fork forgot the command"
+    );
+}
+
+/// ACP-28, ACP-9: a fork opens the folders its own request lists, and none of the source's come by
+/// themselves.
+///
+/// Rejects a fork that carries the source's folders, which the first write would reach, and one
+/// that reads no list, which the second would not.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[test]
+fn a_fork_opens_only_the_folders_its_request_lists() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("fork-roots");
+    let beside = project.with_file_name("fork-roots-beside");
+    std::fs::create_dir_all(&beside).unwrap();
+    let beside = std::fs::canonicalize(&beside).unwrap();
+    let target = beside.join("output.txt");
+    let write = || {
+        [
+            endpoint::tool(
+                "write_file",
+                json!({"path": target.display().to_string(), "contents": "written"}),
+            ),
+            endpoint::answer(),
+        ]
+    };
+    let mut replies = vec![endpoint::answer()];
+    replies.extend(write());
+    replies.extend(write());
+    let (config, _requests, server) = endpoint::endpoint(replies, None);
+    let mut editor = Editor::on(&config.endpoint, &project);
+    let id = editor.request(
+        "session/new",
+        json!({"cwd": project, "mcpServers": [], "additionalDirectories": [beside]}),
+    );
+    let source = editor.response(id)["result"]["sessionId"]
+        .as_str()
+        .expect("a session")
+        .to_string();
+    let prompt = editor.prompt(&source, text("one"));
+    editor.allowing_until(prompt);
+
+    let without = editor.forked(&source, &project, json!({}));
+    let prompt = editor.prompt(&without, text("write it"));
+    let (done, _) = editor.allowing_until(prompt);
+    assert_eq!(done["result"]["stopReason"], "end_turn", "{done}");
+    assert!(!target.exists(), "the source's folder came with the fork");
+
+    let listing = editor.forked(
+        &source,
+        &project,
+        json!({"additionalDirectories": [beside]}),
+    );
+    let prompt = editor.prompt(&listing, text("write it"));
+    editor.allowing_until(prompt);
+    server.join().unwrap();
+    assert!(target.exists(), "the listed folder was not opened");
+}
+
+/// ACP-28, ACP-10, ACP-13: a fork's editor is told what a new session's is: the settings keys that
+/// were not read, before the first answer, and the commands it may run, once, after the reply.
+///
+/// Rejects a fork that forwards neither, and one that advertises the commands before the editor has
+/// the id they are for.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[test]
+fn a_fork_is_told_what_a_new_session_is_told() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("fork-told");
+    let (config, _requests, server) =
+        endpoint::endpoint(vec![endpoint::answer(), endpoint::answer()], None);
+    let mut editor = Editor::on_settings(
+        json!({
+            "model": "acp-test/test",
+            "statusLine": "a-command-nobody-prints",
+            "acp": {"slashCommands": true}
+        }),
+        &config.endpoint,
+        &project,
+    );
+    let source = editor.session(&project);
+    let prompt = editor.prompt(&source, text("one"));
+    editor.allowing_until(prompt);
+
+    let fork = editor.forked(&source, &project, json!({}));
+    let replied = editor
+        .seen
+        .iter()
+        .position(|message| message["result"]["sessionId"] == json!(fork))
+        .expect("the reply");
+    let advertises = |message: &Value| {
+        message["params"]["sessionId"] == json!(fork)
+            && message["params"]["update"]["sessionUpdate"] == "available_commands_update"
+    };
+    editor.until(advertises);
+    let advertised = editor.seen.iter().position(advertises).expect("sent");
+    assert!(replied < advertised, "{:#?}", editor.seen);
+
+    let prompt = editor.prompt(&fork, text("two"));
+    editor.allowing_until(prompt);
+    server.join().unwrap();
+    assert_eq!(
+        editor.of_session(&fork, "available_commands_update").len(),
+        1,
+        "{:#?}",
+        editor.seen
+    );
+    let told: Vec<&str> = editor
+        .of_session(&fork, "agent_message_chunk")
+        .iter()
+        .filter_map(|message| message["params"]["update"]["content"]["text"].as_str())
+        .collect();
+    let note = told.iter().position(|said| said.contains("statusLine in "));
+    let reply = told.iter().position(|said| *said == "done");
+    assert!(
+        note.is_some() && reply.is_some() && note < reply,
+        "{told:?}"
+    );
+}
+
+/// ACP-28, ACP-18, ACP-19: a fork goes by its source's title, told to the editor with the fork's
+/// first save, and is sent its own usage with no cost.
+///
+/// Rejects a fork titled after the prompt it was given, and one whose title is never sent.
+#[test]
+fn a_fork_is_titled_as_its_source_is_and_sends_its_own_usage() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("fork-titled");
+    let (config, _requests, server) =
+        endpoint::endpoint(vec![endpoint::answer(), endpoint::answer()], None);
+    let mut editor = Editor::on(&config.endpoint, &project);
+    let source = editor.session(&project);
+    let prompt = editor.prompt(&source, text("apricot title"));
+    editor.allowing_until(prompt);
+    let fork = editor.forked(&source, &project, json!({}));
+    let prompt = editor.prompt(&fork, text("banana second"));
+    editor.allowing_until(prompt);
+    server.join().unwrap();
+
+    let titles: Vec<&Value> = editor
+        .of_session(&fork, "session_info_update")
+        .iter()
+        .map(|message| &message["params"]["update"]["title"])
+        .collect();
+    assert_eq!(titles, [&json!("apricot title")], "{:#?}", editor.seen);
+    let usage = editor.of_session(&fork, "usage_update");
+    assert_eq!(usage.len(), 1, "{:#?}", editor.seen);
+    assert!(usage[0]["params"]["update"].get("cost").is_none());
+}
+
+/// ACP-9: `additionalDirectories` sent as `null`, which the schema reads as left out, opens a
+/// session.
+#[test]
+fn a_null_list_of_added_folders_is_one_left_out() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("null-folders");
+    let mut editor = watching(None);
+    initialize_with(&mut editor, json!({}));
+    let id = editor.request(
+        "session/new",
+        json!({"cwd": project, "mcpServers": [], "additionalDirectories": null}),
+    );
+    let answered = editor.response(id);
+    assert!(answered["result"]["sessionId"].is_string(), "{answered}");
 }

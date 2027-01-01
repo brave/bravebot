@@ -484,11 +484,28 @@ fn a_reopened_session_keeps_a_checkout_it_cannot_place_in_the_record_and_numbers
         ],
         "the record lost the checkout that could not be placed, or the new worker was given its number"
     );
+    // CHECKOUT-16: a fork takes no rule copied for a checkout, placed or not.
+    let forked = reopened.call(
+        "session.fork",
+        json!({"session": session, "prompt": 0, "text": "ASK-FOR-ONE"}),
+    );
+    let rules = forked["trust"]["rules"].to_string();
+    for number in ["c1", "c2"] {
+        let copied = standing(&project, number).display().to_string();
+        assert!(
+            !rules.contains(&copied),
+            "the fork carries the rules copied for {number}: {rules}"
+        );
+    }
 }
 
 /// CHECKOUT-16: a fork made in the window starts with no checkouts, and the session it was cut from
 /// goes on listing the one its worker made. Two records listing one directory would each be a
 /// reason to keep it, and neither session would know the other still used it.
+#[expect(
+    clippy::expect_used,
+    reason = "without the source's record the test has nothing to compare"
+)]
 #[test]
 fn a_fork_starts_with_no_checkout_and_the_session_it_was_cut_from_keeps_its_own() {
     if !test_profile::in_isolated_profile() {
@@ -507,6 +524,33 @@ fn a_fork_starts_with_no_checkout_and_the_session_it_was_cut_from_keeps_its_own(
         json!({"session": session, "prompt": 0, "text": "ASK-FOR-ONE"}),
     );
     let child = forked["session"].as_str().unwrap().to_string();
+    let copied = standing(&project, "c1").display().to_string();
+    let rules = forked["trust"]["rules"].to_string();
+    assert!(
+        !rules.contains(&copied),
+        "the fork carries the rules copied for a checkout it was not given: {rules}"
+    );
+    // ACP-28: the fork of the whole conversation, which an editor asks for, takes none either. The
+    // source holds rules for the checkout, or their absence from the fork would say nothing.
+    let sources = format!(
+        "{:?}",
+        bravebot_ui_bridge::store::load(&project, &parent)
+            .expect("the source's record")
+            .trust
+    );
+    assert!(
+        sources.contains(&copied),
+        "the source holds no rule for its checkout: {sources}"
+    );
+    let whole = window
+        .bridge
+        .fork_whole(&session, project.to_str().unwrap(), Vec::new())
+        .unwrap();
+    let rules = whole["trust"]["rules"].to_string();
+    assert!(
+        !rules.contains(&copied),
+        "the whole fork carries the rules copied for a checkout: {rules}"
+    );
     let second = window.turn(&child, "SAY-HELLO");
 
     let fork = session_id(&second);

@@ -996,7 +996,8 @@ time and marking the title. Manifest runs plan their entire sequence and cannot 
 the continuation rule in SESSION-10.
 
 Both full-record and mid-history forks keep the source's current file decisions and inherit no
-rewind points. Forking does not rewind disk. The source record stays unchanged.
+rewind points. A fork an editor asks for keeps no trust beneath a folder it does not open
+([acp.md](acp.md)). Forking does not rewind disk. The source record stays unchanged.
 [CHECKOUT-16](checkouts.md#CHECKOUT-16) keeps a fork from carrying the source's checkouts or the
 rules copied for them. A fork keeps the names of the files touched and the rules told
 ([INSTR-14](instructions.md#INSTR-14), [INSTR-16](instructions.md#INSTR-16)), since it keeps the
@@ -1873,7 +1874,7 @@ command runs and not again.
 Imported words are never moved into a request. A desktop fork cut inside the archive would put the
 archived words back into the child's messages, so the desktop app refuses to fork a session whose
 archive holds imported words, and says why. `/branch` copies the record whole and keeps them as the
-archive they are.
+archive they are, as a fork an editor asks for does ([acp.md](acp.md)).
 
 **Why.** A person arriving from another tool has history there they want to refer to. Reading it
 back into a later turn is the route [SESSION-2](#SESSION-2) closes, so it is shown and never sent;
