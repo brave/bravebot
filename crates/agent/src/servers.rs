@@ -672,16 +672,7 @@ pub fn reach<A: Asker + ?Sized>(
                 continue;
             };
             if moved(answering, moving, &mut notes) {
-                if let Some(removed) = &moving.unreleased {
-                    notes.push(
-                        t!(
-                            mcp_move_not_released,
-                            alias = moving.alias.as_str(),
-                            removed = removed.as_str()
-                        )
-                        .to_string(),
-                    );
-                }
+                say_what_a_move_left_out(moving, &mut notes);
                 started.push(server);
             }
         }
@@ -1007,6 +998,20 @@ fn moves<A: Asker + ?Sized>(
         });
     }
     moving
+}
+
+/// Where a move left out a key that released results, say which and what it held (SERVERS-11).
+fn say_what_a_move_left_out(moving: &Moving, notes: &mut Vec<String>) {
+    if let Some(removed) = &moving.unreleased {
+        notes.push(
+            t!(
+                mcp_move_not_released,
+                alias = moving.alias.as_str(),
+                removed = removed.as_str()
+            )
+            .to_string(),
+        );
+    }
 }
 
 /// Rewrite a moved server's declaration where the session may write, now that it answered where it
