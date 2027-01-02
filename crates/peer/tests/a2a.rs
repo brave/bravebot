@@ -64,6 +64,8 @@ fn the_first_json_rpc_1_0_interface_is_taken_and_no_other() {
     assert!(found.tenant().is_none());
 }
 
+/// With no interface to send to there is no endpoint to put to the person, and an empty or
+/// borrowed address would be offered to them as the agent's own.
 #[test]
 fn a_card_with_no_interface_to_send_to_gives_none() {
     for bytes in [
@@ -89,6 +91,7 @@ fn a_later_interface_does_not_replace_a_first_one_with_no_url() {
     assert!(read_card(&bytes).is_none());
 }
 
+/// A tenant is shown to the person and sent back to the endpoint, and an empty string names none.
 #[test]
 fn an_empty_tenant_is_no_tenant() {
     let mut listed = interface("https://a.example", "JSONRPC", "1.0");
@@ -125,6 +128,8 @@ fn a_null_field_reads_as_an_absent_one() {
     }
 }
 
+/// An agent reads a request that states no version as protocol 0.3, so another header name or
+/// value asks for a protocol whose replies are not read here.
 #[test]
 fn the_version_header_states_protocol_1_0() {
     assert_eq!(VERSION_HEADER, ("A2A-Version", "1.0"));
@@ -145,6 +150,9 @@ fn the_endpoint_and_tenant_are_returned_untrusted_and_private() {
     assert_eq!(tenant.label(), Label::untrusted_private());
 }
 
+/// Artifacts hold what the task produced and the status message remarks on how it ended, so the
+/// answer comes first. History repeats earlier messages and is no part of it. A part with no text
+/// is counted so that it is not dropped silently, and the text is the remote side's words.
 #[test]
 fn a_reply_gives_the_text_of_its_artifacts_then_of_its_status_message() {
     let bytes = reply(&json!({ "task": {
@@ -167,6 +175,8 @@ fn a_reply_gives_the_text_of_its_artifacts_then_of_its_status_message() {
     assert_eq!(read.text().label(), Label::untrusted_private());
 }
 
+/// An agent may answer with a message and no task, which has no state. Any other ending would
+/// report a whole answer as one that fell short.
 #[test]
 fn a_direct_message_is_a_completed_reply() {
     let read = read_reply(&reply(
@@ -177,6 +187,8 @@ fn a_direct_message_is_a_completed_reply() {
     assert_eq!(read.ending(), Ending::Completed);
 }
 
+/// The ending is all the planner is told about how a delegation went, so states that call for
+/// different next steps stay apart, and an unknown state is never reported as success.
 #[test]
 fn each_task_state_has_its_own_ending() {
     for (state, ending) in [
@@ -207,6 +219,8 @@ fn an_error_reply_is_a_failure_that_holds_none_of_its_words() {
     assert_eq!(shown(read.text()), "");
 }
 
+/// Text taken from a malformed reply would be handed on as the agent's answer, under an ending
+/// the agent never gave.
 #[test]
 fn what_is_not_a_reply_is_unusable_and_holds_no_text() {
     let message = json!({ "parts": [{ "text": "x" }] });
@@ -264,6 +278,8 @@ fn a_request_holds_the_body_the_task_the_entry_and_the_tenant() {
     );
 }
 
+/// The agent is sent what the definition and the call gave, and gets no empty part or empty
+/// tenant to interpret in place of what they did not give.
 #[test]
 fn a_request_with_no_body_entry_or_tenant_holds_the_task_alone() {
     assert_eq!(
