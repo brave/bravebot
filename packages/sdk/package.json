@@ -1,6 +1,6 @@
 {
   "name": "@brave/bravebot-sdk",
-  "version": "0.27.1",
+  "version": "0.27.2",
   "description": "A thin typed wrapper that runs the bravebot command line and reads its event stream",
   "license": "MPL-2.0",
   "private": true,
