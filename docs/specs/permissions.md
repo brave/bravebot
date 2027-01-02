@@ -1611,7 +1611,10 @@ lines are refused alike ([MODE-5](permission-modes.md#MODE-5)). In a session the
 the session starts and again when it moves to another directory, and the mode is left off the ladder
 the key walks, so the flag and the key cannot disagree about whether the mode is available. The file
 an administrator pinned is read at both points with the settings layers, and the strictest value
-holds. A session already in the mode when a layer wrote the key is put back to asking.
+holds. A session already in the mode when a layer wrote the key is put back to asking. So is a
+bot's session, before any question is put to it, where the bot's folder wrote the key: the entry
+point reads the launch directory, and the session works in the folder
+([TRUST-13](trust-map.md#TRUST-13)).
 
 The desktop reads the key, the managed file and locked mode when a session opens, and tells the window
 whether any of them forbids the mode. A fork has its parent's answer. It reads them again when a window
@@ -1632,6 +1635,7 @@ exactly the machine somebody else may have a legitimate say in.
 
 `verified-by: bravebot_cli::main::the_bypass_flag_is_refused_where_a_layer_made_the_mode_unreachable`
 `verified-by: bravebot_cli::running::the_skip_permissions_flag_is_refused_where_a_layer_made_bypass_unreachable`
+`verified-by: bravebot_cli::bot_session_rules::a_bot_folder_that_forbids_bypassing_puts_its_session_back_to_asking`
 `verified-by: bravebot_tui::app::tests::permissions::reading_the_rules_of_a_checkout_that_forbids_bypassing_takes_bypass_away`
 `verified-by: bravebot_tui::app::tests::permissions::a_session_opens_asking_unless_the_line_or_the_persons_setting_says_auto`
 `verified-by: bravebot_tui::mode_trail_tests::bypass_made_unreachable_after_the_flag_is_an_opening_and_then_a_change`

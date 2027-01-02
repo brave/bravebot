@@ -3196,6 +3196,17 @@ fn begin_session(
     // reads them again. Read before the session is built, since they decide the model it opens on.
     // `/cd` reads only the rules again, so the model and level settled from them stay as they are.
     let settings = bravebot_config::Settings::load();
+    // The permission keys are the working directory's, which is not the launch directory's after a
+    // bot's start, nor where `/resume` or `/layout default` carried a moved one here (TRUST-13).
+    let sources = RuleSources::ambient();
+    let permission_settings = sources.settings(workspace.root());
+    // Only ever turned on here: what the workspace was built holding stays held (PERM-16).
+    if permission_settings
+        .narrowing()
+        .keeps_reads_in_the_workspace()
+    {
+        workspace = workspace.with_reads_kept_inside(true);
+    }
 
     // What the command line named for this session, which outranks the saved pick and is not
     // recorded (CLI-31). Read off `start` before the match below consumes it.
@@ -3206,6 +3217,10 @@ fn begin_session(
     let mut mcp_servers = std::mem::take(servers);
     let absent = std::mem::take(&mut mcp_servers.notes);
     let mut session = new_session(config, &settings, &workspace, &asked, mcp_servers, basis);
+    // Before the startup question, which the mode that asks about nothing would answer (PERM-17).
+    if bypass_is_unreachable(&permission_settings) {
+        session.make_bypass_unreachable();
+    }
     if let Some(opened) = &opened_bot {
         session.as_bot(opened.slug.clone());
         if let Some(before) = opened.before_move.clone() {
@@ -3326,10 +3341,9 @@ fn begin_session(
         settings.notification_condition(),
         std::env::var("TERM_PROGRAM").ok().as_deref(),
     );
-    let sources = RuleSources::ambient();
     let Some(permissions) = rules_from(
         &mut session,
-        &settings,
+        &permission_settings,
         workspace.root(),
         sources.grants(workspace.root()).as_ref(),
         whence,
@@ -3343,7 +3357,7 @@ fn begin_session(
     // be typed, so a person who did not mean to pass the flag finds out before a write happens
     // rather than after one. `/status` says it too, for the rest of the session, since a note
     // scrolls away.
-    if skip_permissions {
+    if skip_permissions && session.permission_mode() == bravebot_agent::PermissionMode::Bypass {
         session.note(t!(session_permissions_skipped));
     }
     note_startup_input_lost(&mut session, crate::input::take_lost_at_startup());
@@ -3359,7 +3373,7 @@ fn begin_session(
         &mut workspace,
         &mut trust,
         whence,
-        &settings,
+        &permission_settings,
         &stored,
     )?;
     if let Some(opened) = opened_bot.as_mut()

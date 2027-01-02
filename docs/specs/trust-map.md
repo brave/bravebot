@@ -1661,6 +1661,14 @@ and where that directory's name is not text it is refused and the working direct
 The permission rules do not travel. They are read again for the new directory, and an `allow` rule
 granted for the checkout left behind stays with it ([PERM-15](permissions.md#PERM-15)).
 
+The interface does the same where a session starts outside the launch directory: a bot's session,
+in the bot's folder, and a session begun in a directory `/cd` moved to, after `/resume` or
+`/layout`. The rules, the rules proposed for granting and `additionalDirectories` are read for the
+directory the session works in, and the launch directory's are not applied there. `bypassUnreachable`
+([PERM-17](permissions.md#PERM-17)) and `readsStayInWorkspace`
+([PERM-16](permissions.md#PERM-16)) are read there too, and since each only narrows, one the launch
+directory turned on stays on.
+
 Nor do the answers to the credential question ([CRED-15](credential-protection.md#CRED-15)). One
 about a file inside the working directory is kept under the file's name from there, and from a new
 one that name is another file, so every answer is dropped and such a file is asked about again.
@@ -1695,6 +1703,10 @@ them.
 `verified-by: bravebot_tui::app::tests::permissions::a_rule_granted_in_one_checkout_is_not_in_force_after_moving_to_another`
 `verified-by: bravebot_tui::app::tests::permissions::an_answer_to_show_a_file_does_not_cover_the_file_by_that_name_after_moving`
 `verified-by: bravebot_tui::app::tests::trust_paths::a_relative_name_is_refused_against_a_working_directory_whose_name_is_not_text`
+`verified-by: bravebot_cli::bot_session_rules::a_bots_session_is_held_to_the_rules_of_its_folder_and_not_the_launch_directorys`
+`verified-by: bravebot_cli::bot_session_rules::a_bots_session_opens_the_directories_its_folder_names`
+`verified-by: bravebot_cli::bot_session_rules::a_bot_folder_that_keeps_reads_inside_is_asked_about_no_directory`
+`verified-by: bravebot_cli::bot_session_rules::a_session_begun_after_cd_is_held_to_the_rules_of_the_directory_it_works_in`
 
 ## A scratch directory outside the workspace
 
