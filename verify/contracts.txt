@@ -335,6 +335,8 @@ crates/core/src/trust.rs::push_segment: ensures final(key)@ == old(key)@ + (if w
 crates/core/src/trust.rs::push_segment/loop: invariant at <= segment@.len(), key@ == before + segment@.take(at as int), decreases segment@.len() - at,
 crates/core/src/trust.rs::chars_of: r => ensures r@ == s@,
 crates/core/src/trust.rs::string_of: r => ensures r@ == chars@,
+crates/core/src/trust.rs::names_a_stage: r => ensures r == crate::spec::begins_with(name@, crate::spec::stage_prefix()),
+crates/core/src/trust.rs::names_a_stage/loop: invariant at <= prefix.len(), prefix.len() <= name.len(), prefix@ == crate::spec::stage_prefix(), forall|before: int| 0 <= before < at ==> name@[before] == prefix@[before], decreases prefix.len() - at,
 crates/core/src/trust.rs::tail_beneath: r => ensures r@ == crate::spec::key_tail(prefix@, key@),
 crates/core/src/trust.rs::tail_beneath/loop: invariant at <= key@.len(), crate::spec::without_leading_slashes(key@) == crate::spec::without_leading_slashes( key@.subrange(at as int, key@.len() as int), ), decreases key@.len() - at,
 crates/core/src/trust.rs::tail_beneath/loop: invariant at <= key@.len(), passed <= skipped, crate::spec::key_tail(prefix@, key@) == crate::spec::after_segments( key@.subrange(at as int, key@.len() as int), (skipped - passed) as nat, ), decreases key@.len() - at,

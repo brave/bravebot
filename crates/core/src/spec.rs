@@ -1750,6 +1750,15 @@ pub open spec fn begins_with(s: Seq<u8>, prefix: Seq<u8>) -> bool {
     s.len() >= prefix.len() && forall|i: int| 0 <= i < prefix.len() ==> s[i] == prefix[i]
 }
 
+/// The bytes of `.bravebot-stage-`, what the name of a staged write's file begins with
+/// (WRITE-10).
+pub open spec fn stage_prefix() -> Seq<u8> {
+    seq![
+        b'.', b'b', b'r', b'a', b'v', b'e', b'b', b'o', b't', b'-', b's', b't', b'a', b'g', b'e',
+        b'-',
+    ]
+}
+
 /// The bytes of `https://`, the scheme of a request that is encrypted.
 pub open spec fn https_scheme() -> Seq<u8> {
     seq![b'h', b't', b't', b'p', b's', b':', b'/', b'/']
