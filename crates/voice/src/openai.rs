@@ -1603,11 +1603,11 @@ mod tests {
     /// them on whole, one that cuts by bytes, and one that cuts a string that fits.
     #[test]
     fn text_from_the_server_is_cut_to_a_bound_in_characters() {
+        type Read = fn(ProviderEvent) -> Option<String>;
+        type Event = fn(&str) -> Value;
         // A character of three bytes, so a bound counted in bytes gives another length.
         let text_of = |length: usize| "€".repeat(length);
         let parsed = |event: Value| parse_server_event(&event.to_string());
-        type Read = fn(ProviderEvent) -> Option<String>;
-        type Event = fn(&str) -> Value;
         let cases: [(usize, Event, Read); 7] = [
             (
                 MOST_LINE_CHARS,
@@ -1676,9 +1676,10 @@ mod tests {
         for (most, event, read) in cases {
             for (sent, kept) in [(most, most), (most + 1, most), (1_000_000, most)] {
                 let got = parsed(event(&text_of(sent)))
-                    .expect("parses")
+                    .ok()
+                    .flatten()
                     .and_then(read)
-                    .expect("the event");
+                    .unwrap_or_default();
                 assert_eq!(got.chars().count(), kept, "{sent} sent, bound {most}");
                 assert_eq!(got.ends_with('…'), sent > most, "{sent} sent, bound {most}");
             }

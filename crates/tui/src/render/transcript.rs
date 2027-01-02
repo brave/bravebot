@@ -485,24 +485,7 @@ fn speaker_laid(
         // A message to or from another session, apart from the prompts: the heading in the accent
         // colour and every word of the message quoted under it, wrapped and made printable so
         // neither a name nor the words can move the cursor (MSG-11).
-        Speaker::Message => {
-            for (index, text) in entry.text.lines().enumerate() {
-                let style = if index == 0 {
-                    Style::default()
-                        .fg(theme::accent())
-                        .add_modifier(Modifier::BOLD)
-                } else {
-                    Style::default()
-                };
-                let width = (width as usize).saturating_sub(LEAD).max(8);
-                for row in wrap::wrap(&printable(text), width, 0).rows {
-                    lines.push(Line::from(Span::styled(
-                        format!("{:LEAD$}{row}", ""),
-                        style,
-                    )));
-                }
-            }
-        }
+        Speaker::Message => lines.extend(message_lines(&entry.text, width)),
         // Plainly, and indented to sit under the command. No marker down the margin and no
         // markdown: this is a terminal's output, and the user is reading it as one.
         //
@@ -542,6 +525,28 @@ fn speaker_laid(
         },
     }
     (lines, blocks)
+}
+
+/// A message to or from another session: its heading, then the words quoted under it.
+fn message_lines(text: &str, width: u16) -> Vec<Line<'static>> {
+    let width = (width as usize).saturating_sub(LEAD).max(8);
+    let mut lines = Vec::new();
+    for (index, text) in text.lines().enumerate() {
+        let style = if index == 0 {
+            Style::default()
+                .fg(theme::accent())
+                .add_modifier(Modifier::BOLD)
+        } else {
+            Style::default()
+        };
+        for row in wrap::wrap(&printable(text), width, 0).rows {
+            lines.push(Line::from(Span::styled(
+                format!("{:LEAD$}{row}", ""),
+                style,
+            )));
+        }
+    }
+    lines
 }
 
 /// What follows an entry's own lines: what the call handed the planner, what the person alone may
