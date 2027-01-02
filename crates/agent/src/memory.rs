@@ -33,7 +33,7 @@ use bravebot_core::event::Sink;
 use bravebot_core::policy::Policy;
 use bravebot_core::trust::CaseSource;
 use std::borrow::Cow;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 /// The directory a memory is kept in, under the working directory.
@@ -366,12 +366,17 @@ pub(crate) fn distrust_recorded<S: Sink>(
 const STAGED: &str = "staged";
 
 /// Record the stage at `path`, for the working directory whose key is `directory`, and answer the
-/// file that says so.
+/// file that says so, open and locked. A record that is locked belongs to a writer still at work,
+/// so the caller keeps the file for as long as the stage lives.
 ///
 /// One file for each stage, so no two writers rewrite a line of each other's, named for the
 /// working directory and the stage, so no directory named for a project is left behind (INCOG-3).
 /// Written in an incognito session too, as [`Record::keep`] is.
-pub(crate) fn record_stage(home: &Path, directory: &str, path: &Path) -> std::io::Result<PathBuf> {
+pub(crate) fn record_stage(
+    home: &Path,
+    directory: &str,
+    path: &Path,
+) -> std::io::Result<(PathBuf, std::fs::File)> {
     let parent = home.join(STAGED);
     crate::home::create_directory(&parent)?;
     let mut name = std::ffi::OsString::from(crate::home::key_for(Path::new(directory)));
@@ -381,13 +386,19 @@ pub(crate) fn record_stage(home: &Path, directory: &str, path: &Path) -> std::io
     );
     let line = parent.join(name);
     let text = serde_json::to_vec(&WrittenPath::of(path))?;
-    let mut file = crate::home::append_to_file(&line)?;
-    let written = file.write_all(&text).and_then(|()| file.sync_all());
+    // Not opened to append: Windows refuses a lock on a file opened that way.
+    let mut file = crate::home::exclusively(&line)?;
+    // Locked before a byte is in it, and a reader reads only under a lock of its own, so none sees
+    // the stage named by a writer that is still at work and takes it for one left behind.
+    let written = file
+        .lock()
+        .and_then(|()| file.write_all(&text))
+        .and_then(|()| file.sync_all());
     if let Err(error) = written {
         std::fs::remove_file(&line).ok();
         return Err(error);
     }
-    Ok(line)
+    Ok((line, file))
 }
 
 /// The stage a record names, or `None` for a record that is empty, cut short or names something
@@ -399,10 +410,11 @@ fn recorded_stage(record: &[u8]) -> Option<PathBuf> {
         .filter(|path| bravebot_core::trust::is_stage(path))
 }
 
-/// The recorded stages of this working directory that are still on disk.
+/// The recorded stages of this working directory that a stopped writer left on disk.
 ///
-/// A record whose file is gone distrusts nothing. Applied, it would leave every question about the
-/// directory answered as untrusted.
+/// A stage still being written is left out, and so is a record whose file is gone. Either, applied,
+/// would leave every question about the directory answered as untrusted for the rest of the
+/// session, over a file that is no longer there.
 pub(crate) fn left_stages(workspace: &Workspace, home: Option<&Path>) -> Vec<String> {
     let Some(home) = home else {
         return Vec::new();
@@ -419,16 +431,36 @@ pub(crate) fn left_stages(workspace: &Workspace, home: Option<&Path>) -> Vec<Str
             if !bravebot_core::trust::is_stage(stage) {
                 return None;
             }
-            recorded_stage(&std::fs::read(entry.path()).ok()?)
-        })
-        .filter(|path| {
-            !matches!(
-                std::fs::symlink_metadata(path),
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound
-            )
+            left_stage(&entry.path())
         })
         .map(|path| workspace.trust_key(&path.display().to_string()))
         .collect()
+}
+
+/// The stage the record at `line` names, where no writer holds the record and the stage is on disk.
+/// A record no writer holds whose stage is gone from a directory that is there is removed.
+fn left_stage(line: &Path) -> Option<PathBuf> {
+    let mut record = std::fs::File::open(line).ok()?;
+    // Shared, so two readers at once do not take each other for a writer.
+    let lock = record.try_lock_shared();
+    if matches!(lock, Err(std::fs::TryLockError::WouldBlock)) {
+        return None;
+    }
+    let mut text = Vec::new();
+    record.read_to_end(&mut text).ok()?;
+    let path = recorded_stage(&text)?;
+    if !matches!(
+        std::fs::symlink_metadata(&path),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound
+    ) {
+        return Some(path);
+    }
+    // A stage whose directory is missing too may be on a volume that is not mounted now, and comes
+    // back with it. Without the lock nothing says the writer has stopped.
+    if lock.is_ok() && path.parent().is_some_and(Path::is_dir) {
+        std::fs::remove_file(line).ok();
+    }
+    None
 }
 
 /// Every memory the record names under the working directory.
@@ -865,13 +897,13 @@ mod tests {
     fn a_stage_record_keeps_a_path_that_is_not_utf8() {
         use std::os::unix::ffi::OsStringExt;
         let home = crate::testutil::scratch_dir("bravebot-stage-record-bytes");
-        // A record is appended to, so one a failed run left would run into this one.
+        // A record is a new file, so one a failed run left would refuse this one.
         std::fs::remove_dir_all(&home).ok();
         let path = PathBuf::from(std::ffi::OsString::from_vec(
             b"/work/\xff/.bravebot-stage-1".to_vec(),
         ));
 
-        let line = record_stage(&home, "/work", &path).unwrap();
+        let (line, _held) = record_stage(&home, "/work", &path).unwrap();
 
         let record = std::fs::read(line).unwrap();
         assert_eq!(recorded_stage(&record), Some(path));

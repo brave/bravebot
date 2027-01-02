@@ -314,8 +314,9 @@ more than what it leaves behind:
   what this one left untrusted as trusted. [MEMORY-5](definition-memory.md#MEMORY-5) governs it.
 - **The record of a staged write.** While a write of untrusted bytes fills the file it renames over
   its destination, that file's path is recorded under `~/.bravebot`, and the record is removed once
-  the file is gone. One left by a crash stays, so that no later session reads those bytes as
-  trusted. [TRUST-4](trust-map.md#TRUST-4) governs it.
+  the file is gone. One left by a crash stays for as long as the file does, so that no later session
+  reads those bytes as trusted, and the next session in that directory that finds the file gone
+  removes it. [TRUST-4](trust-map.md#TRUST-4) governs it.
 
 [CHECKOUT-6](checkouts.md#CHECKOUT-6) adds a twelfth: a delegate's
 checkout, made in the system temporary directory and gone with the session, and its entry under
@@ -332,6 +333,7 @@ own tool.
 `verified-by: bravebot_agent::incognito::a_memory_left_untrusted_is_still_recorded`
 `verified-by: bravebot_agent::workspace::a_stage_record_lasts_only_as_long_as_the_stage`
 `verified-by: bravebot_agent::workspace::a_stage_is_recorded_in_an_incognito_session`
+`verified-by: bravebot_agent::workspace::a_record_is_removed_once_its_stage_is_gone_from_a_directory_that_is_there`
 `verified-by: bravebot_agent::servers::a_started_server_in_a_session_that_keeps_nothing_has_a_home_that_goes_with_it`
 `verified-by: bravebot_cli::chatgpt_account::an_incognito_session_writes_the_renewal_of_its_sign_in`
 `verified-by: bravebot_cli::chatgpt_account::an_incognito_session_removes_a_sign_in_whose_refresh_is_refused_as_ended`

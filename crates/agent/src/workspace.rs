@@ -6496,9 +6496,12 @@ struct StageRecord<'a> {
 impl StageRecord<'_> {
     /// Record the stage at `path` until it is gone.
     fn hold(&self, path: &Path) -> std::io::Result<StageHold> {
+        let (line, locked) =
+            crate::memory::record_stage(self.home, &key_of(self.workspace.root()), path)?;
         Ok(StageHold {
-            line: crate::memory::record_stage(self.home, &key_of(self.workspace.root()), path)?,
+            line,
             path: path.to_path_buf(),
+            locked,
         })
     }
 }
@@ -6507,6 +6510,8 @@ impl StageRecord<'_> {
 struct StageHold {
     line: PathBuf,
     path: PathBuf,
+    /// The record, locked for as long as this is held, so a reader leaves a live writer's stage be.
+    locked: std::fs::File,
 }
 
 impl Drop for StageHold {
@@ -6516,9 +6521,12 @@ impl Drop for StageHold {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound
         );
         if gone {
-            // A record left behind names a file that is not there, which its reader skips.
+            // A record left behind names a file that is not there, which its reader removes.
             std::fs::remove_file(&self.line).ok();
         }
+        // Asked for rather than left to the close, which a child forked since the file was opened
+        // puts off until it starts its program.
+        self.locked.unlock().ok();
     }
 }
 
@@ -9610,7 +9618,7 @@ mod tests {
     /// A workspace trusted as a whole, with a state directory beside it, and a policy over the
     /// authority that the writes of a test and its readers share.
     struct Staging {
-        _base: tempfile::TempDir,
+        _base: Option<tempfile::TempDir>,
         root: PathBuf,
         home: PathBuf,
         workspace: Workspace,
@@ -9625,13 +9633,21 @@ mod tests {
             let home = base_path.join("state");
             std::fs::create_dir_all(&root).unwrap();
             std::fs::create_dir_all(&home).unwrap();
+            Self {
+                _base: Some(base),
+                ..Self::over(root, home)
+            }
+        }
+
+        /// The same over directories that are already there, as another process finds them.
+        fn over(root: PathBuf, home: PathBuf) -> Self {
             let workspace = Workspace::new(&root)
                 .unwrap()
                 .keeping_memories(Some(home.clone()));
             let mut trust = bravebot_core::TrustStore::new(workspace.root());
             trust.trust(".");
             Self {
-                _base: base,
+                _base: None,
                 root,
                 home,
                 workspace,
@@ -9875,6 +9891,155 @@ mod tests {
             staging.later_session().integrity_beneath(""),
             Some(Integrity::Trusted)
         );
+    }
+
+    /// WRITE-10: the stage of a writer still at work adds no rule to a session that starts
+    /// meanwhile. A rule added then would outlast the rename, and answer the whole directory as
+    /// untrusted over a file that is not there.
+    #[test]
+    fn a_stage_a_live_writer_is_filling_adds_no_rule() {
+        use bravebot_core::label::Integrity;
+        let staging = Staging::new();
+        let during = std::cell::Cell::new(None);
+
+        staging
+            .stream(Label::untrusted_public(), |_| {
+                let later = staging.later_session();
+                during.set(Some((later.integrity_beneath(""), staging.records())));
+            })
+            .unwrap();
+
+        assert_eq!(during.get(), Some((Some(Integrity::Trusted), 1)));
+    }
+
+    /// WRITE-10: a writer in another process is told apart in the same way, and once that process
+    /// has stopped with its stage on disk, the stage is distrusted. The writer is this test run
+    /// again, which holds its stage open until this one closes its input.
+    #[test]
+    fn a_stage_another_process_writes_is_distrusted_only_once_that_process_stops() {
+        use bravebot_core::label::Integrity;
+        use std::process::{Command, Stdio};
+        const ROOT: &str = "BRAVEBOT_TEST_STAGE_WRITER_ROOT";
+        const HOME: &str = "BRAVEBOT_TEST_STAGE_WRITER_HOME";
+        const READY: &str = "BRAVEBOT_TEST_STAGE_WRITER_READY";
+        if let (Some(root), Some(home), Some(ready)) = (
+            std::env::var_os(ROOT),
+            std::env::var_os(HOME),
+            std::env::var_os(READY),
+        ) {
+            let writing = Staging::over(root.into(), home.into());
+            writing
+                .stream(Label::untrusted_public(), |_| {
+                    std::fs::write(&ready, "").unwrap();
+                    std::io::stdin().read_line(&mut String::new()).unwrap();
+                    // No destructor runs, so the stage and its record are left as a crash leaves
+                    // them.
+                    std::process::exit(0);
+                })
+                .unwrap();
+            return;
+        }
+        let staging = Staging::new();
+        let ready = staging.home.join("ready");
+        let name = "workspace::tests::a_stage_another_process_writes_is_distrusted_only_once_that_process_stops";
+        let mut writer = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", name])
+            .env(ROOT, &staging.root)
+            .env(HOME, &staging.home)
+            .env(READY, &ready)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while !ready.exists() {
+            assert!(writer.try_wait().unwrap().is_none(), "the writer stopped");
+            assert!(std::time::Instant::now() < deadline, "the writer is silent");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+
+        let live = staging.later_session().integrity_beneath("");
+        drop(writer.stdin.take());
+        assert!(writer.wait().unwrap().success());
+
+        assert_eq!(live, Some(Integrity::Trusted), "while it writes");
+        assert_eq!(staging.stages().len(), 1);
+        assert_eq!(
+            staging.later_session().integrity_beneath(""),
+            Some(Integrity::Untrusted),
+            "once it has stopped"
+        );
+    }
+
+    /// TRUST-4, INCOG-8: a record whose stage is gone is removed by the next session to read it.
+    /// One whose directory is gone too is kept, since a volume that is not mounted now brings the
+    /// stage back with it.
+    #[test]
+    fn a_record_is_removed_once_its_stage_is_gone_from_a_directory_that_is_there() {
+        use bravebot_core::label::Integrity;
+        let staging = Staging::new();
+        let directory = staging.root.join("sub");
+        let stage = directory.join(".bravebot-stage-1");
+        std::fs::create_dir(&directory).unwrap();
+        std::fs::write(&stage, "from a page").unwrap();
+        let key = key_of(staging.workspace.root());
+        let (_, held) = crate::memory::record_stage(&staging.home, &key, &stage).unwrap();
+        // Unlocked by name, since a child another test forks can keep a closed file's lock.
+        held.unlock().unwrap();
+
+        let away = staging.root.join("away");
+        std::fs::rename(&directory, &away).unwrap();
+        staging.later_session();
+        assert_eq!(staging.records(), 1, "the directory is gone");
+
+        std::fs::rename(&away, &directory).unwrap();
+        assert_eq!(
+            staging.later_session().integrity_beneath(""),
+            Some(Integrity::Untrusted)
+        );
+        assert_eq!(staging.records(), 1, "the stage is there");
+
+        std::fs::remove_file(&stage).unwrap();
+        staging.later_session();
+        assert_eq!(staging.records(), 0, "the stage is gone");
+    }
+
+    /// WRITE-10: between the rename and the removal of its record a writer still holds it, and no
+    /// reader takes the record from under it.
+    #[test]
+    fn a_record_a_writer_holds_is_not_removed() {
+        let staging = Staging::new();
+        let stage = staging.root.join(".bravebot-stage-1");
+        let key = key_of(staging.workspace.root());
+        let (_, held) = crate::memory::record_stage(&staging.home, &key, &stage).unwrap();
+
+        staging.later_session();
+        assert_eq!(staging.records(), 1, "held");
+
+        held.unlock().unwrap();
+        staging.later_session();
+        assert_eq!(staging.records(), 0, "let go");
+    }
+
+    /// WRITE-10: an untrusted body whose stage cannot be recorded is not written. Written
+    /// unrecorded, a crash would leave a stage that a later session reads as trusted beneath its
+    /// directory.
+    #[test]
+    fn an_untrusted_write_whose_stage_cannot_be_recorded_is_refused() {
+        let staging = Staging::new();
+        let page = staging.root.join("page.txt");
+        std::fs::write(&page, "before\n").unwrap();
+        std::fs::write(staging.home.join("staged"), "").unwrap();
+
+        staging.write_endorsed().unwrap_err();
+        assert_eq!(std::fs::read_to_string(&page).unwrap(), "before\n");
+        assert!(staging.stages().is_empty(), "{:?}", staging.stages());
+
+        staging
+            .stream(Label::untrusted_public(), |_| {})
+            .unwrap_err();
+        assert_eq!(std::fs::read_to_string(&page).unwrap(), "before\n");
+        assert!(staging.stages().is_empty(), "{:?}", staging.stages());
     }
 
     /// WRITE-10: the record lasts as long as the stage, and a trusted body makes none. A record

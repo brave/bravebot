@@ -703,7 +703,7 @@ fn temporary_name(stem: &std::ffi::OsStr) -> std::ffi::OsString {
 }
 
 /// Create `path` readable only by this user, refusing a name that is taken.
-fn exclusively(path: &Path) -> std::io::Result<std::fs::File> {
+pub(crate) fn exclusively(path: &Path) -> std::io::Result<std::fs::File> {
     open_private(
         std::fs::OpenOptions::new().write(true).create_new(true),
         path,
