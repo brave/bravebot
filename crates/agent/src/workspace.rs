@@ -9751,9 +9751,9 @@ mod tests {
             .stream(Label::untrusted_public(), |_| {})
             .unwrap_err();
 
-        let [stage] = &staging.stages()[..] else {
-            panic!("no stage was left: {:?}", staging.stages());
-        };
+        let stages = staging.stages();
+        assert_eq!(stages.len(), 1, "one stage is left: {stages:?}");
+        let stage = &stages[0];
         let mut sink = bravebot_core::RecordingSink::new();
         let mut policy = staging.policy(&mut sink);
         let found = staging
