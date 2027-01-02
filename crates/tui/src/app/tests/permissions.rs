@@ -1851,3 +1851,25 @@ fn a_launchs_read_restriction_outlasts_a_directory_that_does_not_ask_for_it() {
     hand_the_session_back(&mut begun.session, &mut begun.workspace, &mut servers);
     assert!(begun.workspace.reads_stay_inside(), "the next one widened");
 }
+
+/// PERM-11, TRUST-13: a key nothing reads in the `permissions` block of the directory a session
+/// works in is named as the session opens, where that is not the launch directory. Rejects: the
+/// keys said from the launch directory's settings alone.
+#[test]
+fn a_session_names_the_unread_permission_keys_of_the_directory_it_works_in() {
+    if !crate::test_profile::in_isolated_profile() {
+        return;
+    }
+    let workspace = a_directory_with_settings(
+        "bravebot-app-unread-key",
+        r#"{"permissions": {"dney": []}}"#,
+    );
+
+    let begun = begun_on(&workspace);
+
+    let named = notes_of(&begun.session)
+        .iter()
+        .filter(|note| note.starts_with("permissions.dney in "))
+        .count();
+    assert_eq!(named, 1, "{:?}", notes_of(&begun.session));
+}

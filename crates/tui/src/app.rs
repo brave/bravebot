@@ -3329,6 +3329,15 @@ fn begin_session(
     );
 
     say_startup_notes(&mut session, config, &settings, absent);
+    // The note above is about the launch directory's file. The permission keys in force may come
+    // from another, whose misspelled list drops the rules under it (PERM-11).
+    for said in bravebot_agent::dropped_keys::permission_keys_beyond(
+        &permission_settings,
+        &settings,
+        bravebot_agent::dropped_keys::Spelling::Drawn,
+    ) {
+        session.note(said);
+    }
 
     adopt_settings(&mut session, &settings, asked.effort);
     // Beside the settings, with the workspace in hand: a style file reached through it is not read.

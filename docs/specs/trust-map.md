@@ -1668,7 +1668,8 @@ directory the session works in, and the launch directory's are not applied there
 ([PERM-17](permissions.md#PERM-17)) and `readsStayInWorkspace`
 ([PERM-16](permissions.md#PERM-16)) are read there too, and since each only narrows, one the launch
 directory turned on stays on. A `readsStayInWorkspace` read for the directory lasts as long as that
-session and no longer: the next session reads its own.
+session and no longer: the next session reads its own. A `permissions` key that directory's settings
+spell wrong or write twice is named as the session opens ([PERM-11](permissions.md#PERM-11)).
 
 Nor do the answers to the credential question ([CRED-15](credential-protection.md#CRED-15)). One
 about a file inside the working directory is kept under the file's name from there, and from a new
@@ -1710,6 +1711,8 @@ them.
 `verified-by: bravebot_cli::bot_session_rules::a_session_begun_after_cd_is_held_to_the_rules_of_the_directory_it_works_in`
 `verified-by: bravebot_tui::app::tests::permissions::a_directorys_read_restriction_ends_with_the_session_that_read_it`
 `verified-by: bravebot_tui::app::tests::permissions::a_launchs_read_restriction_outlasts_a_directory_that_does_not_ask_for_it`
+`verified-by: bravebot_tui::app::tests::permissions::a_session_names_the_unread_permission_keys_of_the_directory_it_works_in`
+`verified-by: bravebot_agent::dropped_keys::only_the_unsaid_permission_keys_of_another_directory_are_added`
 
 ## A scratch directory outside the workspace
 
