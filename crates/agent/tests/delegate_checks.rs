@@ -108,6 +108,21 @@ fn the_record_names_the_model_the_delegate_ran_on() {
     assert_eq!(recorded, [outcome(models[0], false)]);
 }
 
+/// DELEGATE-81: the line names the definition the delegate was started as, and holds the version,
+/// that name, the model and `pass` only.
+///
+/// Rejects: the delegate's kind, here `worker`, or its id written as the definition; and a line
+/// that also holds the task, the report or another value of the run.
+#[test]
+fn the_record_names_the_definition_and_holds_nothing_of_the_run() {
+    let fixture = Fixture::new("checks-definition");
+    fixture.turn(|_| say(reply_with("finished")));
+    assert_eq!(
+        fixture.recorded_lines(),
+        [serde_json::json!({"v": 1, "definition": "fixer", "model": "small", "pass": false})]
+    );
+}
+
 /// DELEGATE-80: an entry that cannot be used starts nothing.
 ///
 /// Rejects: an unusable entry dropped, so the delegate runs unchecked without the person knowing.
@@ -363,6 +378,31 @@ fn a_cancelled_turn_checks_nothing() {
         say(reply_with("finished"))
     });
     assert_eq!(ran.runs, 0);
+    assert!(fixture.recorded().is_empty());
+}
+
+/// DELEGATE-81: a turn the person stopped after the delegate's last reply, and before the delegate
+/// ended, is not asked about the check, runs none and records nothing.
+///
+/// Rejects: a check that only the delegate's own stop skips, under which the person is asked to
+/// approve the check of a turn they stopped.
+#[test]
+fn a_turn_cancelled_after_the_delegates_last_reply_checks_nothing() {
+    let mut fixture = Fixture::new("checks-cancelled-late");
+    fixture.cancel_after_a_delegate_reply = true;
+    fixture.check = check(&["touch", "checked.txt"]);
+
+    let ran = fixture.turn(|_| say(reply_with("finished")));
+    assert_eq!(ran.models(), ["small"]);
+    assert!(
+        fixture.cancel.is_cancelled(),
+        "the delegate's reply was not taken"
+    );
+    assert_eq!(ran.runs, 0, "the person was asked about the check");
+    assert!(
+        !fixture.work.path.join("checked.txt").exists(),
+        "the check ran"
+    );
     assert!(fixture.recorded().is_empty());
 }
 
