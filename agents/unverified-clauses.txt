@@ -36,7 +36,6 @@ docs/specs/remote-agents.md:REMOTE-8: what is sent is the definition's body and 
 docs/specs/remote-agents.md:REMOTE-9: a private task is asked about at every delegation
 docs/specs/remote-agents.md:REMOTE-10: a remote delegation is gated as a delegation, and only the turn's planner makes one
 docs/specs/remote-agents.md:REMOTE-11: the reply is untrusted and private, and the planner is told its length and its ending
-docs/specs/remote-agents.md:REMOTE-12: the card and the reply are read outside the driver
 docs/specs/remote-agents.md:REMOTE-13: a remote delegate has no capability here and is one bounded request
 docs/specs/remote-agents.md:REMOTE-14: the trail records the host, the task length and the ending
 docs/specs/retrieval.md:RETRIEVE-11: the key goes only to the host it was issued for
