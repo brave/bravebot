@@ -1,3 +1,14 @@
+## [0.27.2](https://github.com/brave/bravebot/releases/tag/v0.27.2)
+
+ - Added forking a session for editors connected over ACP, which opens a second session holding the whole conversation. ([#5261](https://github.com/brave/bravebot/issues/5261))
+ - Added sign-in status for ACP editors, so an editor can say that signing in is needed before a prompt fails. ([#5180](https://github.com/brave/bravebot/issues/5180))
+ - Added a retry key for ACP prompts: a prompt an editor sends again under the same key gets the first turn's result and runs no second turn. ([#4649](https://github.com/brave/bravebot/issues/4649))
+ - Fixed the release build, which stopped while fetching the desktop app's dependencies for 0.27.1, so nothing was published under that version either. This release is the first published build of everything listed under 0.27.0.
+ - Fixed a plugin's server starting on a yes you gave while the plugin was being updated. ([#5791](https://github.com/brave/bravebot/issues/5791))
+ - Fixed a malformed permission answer from an ACP editor approving the write it named. Malformed requests are now answered with an error. ([#5440](https://github.com/brave/bravebot/issues/5440))
+ - Fixed an editor's cancel of an ACP prompt not stopping the turn. ([#5165](https://github.com/brave/bravebot/issues/5165))
+ - Fixed code navigation coming back empty or failing while a language server was still loading a project. ([#5572](https://github.com/brave/bravebot/issues/5572))
+
 ## [0.27.1](https://github.com/brave/bravebot/releases/tag/v0.27.1)
 
  - Fixed the release build, which stopped at the Windows desktop installer for 0.27.0, so nothing was published under that version. This release holds everything listed under 0.27.0.
