@@ -1447,8 +1447,10 @@ impl ReplyWithin {
 /// A model request to `url` carrying `body`, addressed, authenticated and bounded.
 ///
 /// The one place the Anthropic, generateContent and Ollama clients attach the service's fixed
-/// headers, the key the entry names (`token`), the headers the block's `options.headers` asked for
-/// and the bound on the reply, so a change to any of them is made once.
+/// headers, the key the entry names (`token`), the headers the block's `options.headers` asked for,
+/// the bound on the reply and the refusal of redirects for an Azure entry
+/// ([BACKEND-79](../../../docs/specs/backends.md#BACKEND-79)), so a change to any of them is made
+/// once.
 ///
 /// `key` is the block's own key for the model this request is for, read for
 /// [`Provider::protocol_for`](bravebot_config::provider::Provider::protocol_for) so the headers
@@ -1484,6 +1486,10 @@ pub(crate) fn addressed(
     // these would be sent rather than replace the first.
     for (name, value) in headers {
         http = http.header(name.clone(), value.expose());
+    }
+    // A hop keeps the body and the block's headers, which only the key is held back from.
+    if provider.at_azure() {
+        http = http.refusing_redirects();
     }
     let mut http = within.apply(http);
     if let Some(gap) = provider.patience.idle_timeout {

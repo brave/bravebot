@@ -163,7 +163,9 @@ host label (letters, digits and `-`, 1 to 63 characters) configures nothing, so 
 to another host. The key is read from `AZURE_API_KEY` unless the entry names its own `env`, and is
 sent in the `api-key` header and no `authorization` header, to the host built from the resource name, or
 to the host of the `baseURL` where the entry states one. A redirect from that host is answered with its
-status and is not followed, so the key goes only to the host the request names. `AZURE_API_KEY` and
+status and is not followed, so the key goes only to the host the request names. That holds whichever
+protocol an `npm` on the entry or on a model picks, so the conversation and the entry's headers do not
+follow a redirect either. `AZURE_API_KEY` and
 `AZURE_RESOURCE_NAME` are read from your own settings file, the file `--settings` names and the
 environment, and from no project or local file. A model's key is the name of your
 deployment, and Azure has no listing that names deployments, so list them under `models`. A `baseURL`

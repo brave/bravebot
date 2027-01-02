@@ -3649,6 +3649,113 @@ fn an_azure_key_does_not_follow_a_redirect_to_another_host() {
     );
 }
 
+/// BACKEND-79: an `azure` entry that states a `baseURL` can be moved to another protocol by the
+/// `npm` of the entry or of one model, and no protocol follows a redirect there, so neither the
+/// conversation nor a header the block names goes to an address a reply names.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+#[test]
+fn an_azure_entry_does_not_follow_a_redirect_in_another_protocol() {
+    use bravebot_aichat::ollama_chat::OllamaChatClient;
+    use bravebot_aichat::responses::ResponsesClient;
+    use bravebot_config::provider::Protocol;
+
+    const KEY: &str = "placeholder-azure-key-91ac04";
+    for (npm, protocol) in [
+        ("@ai-sdk/openai", Protocol::Responses),
+        ("@ai-sdk/anthropic", Protocol::Messages),
+        ("ollama-ai-provider-v2", Protocol::Ollama),
+    ] {
+        for (on_the_model, streaming) in
+            [(false, false), (false, true), (true, false), (true, true)]
+        {
+            let case = format!("{npm}, on the model {on_the_model}, streaming {streaming}");
+            let (elsewhere, landed) = serve("{}");
+            let (endpoint, received) = serve_redirect(format!("{elsewhere}/taken"));
+            let mut text = serde_json::json!({"provider": {"azure": {
+                "options": {"baseURL": format!("{endpoint}/openai/v1")},
+                "models": {"my-deployment": {}},
+            }}});
+            let entry = &mut text["provider"]["azure"];
+            if on_the_model {
+                entry["models"]["my-deployment"]["npm"] = npm.into();
+            } else {
+                entry["npm"] = npm.into();
+            }
+            let provider =
+                bravebot_config::provider::Provider::all(text.as_object().expect("an object"))
+                    .pop()
+                    .expect("one provider");
+            assert_eq!(provider.protocol_for("my-deployment"), protocol, "{case}");
+
+            let config = config_for(&endpoint);
+            let egress = Egress::new();
+            let mut sink = RecordingSink::new();
+            let mut policy = open_policy(&mut sink);
+            let request = ChatRequest::new(
+                "azure/my-deployment",
+                vec![Message::user("a private conversation")],
+            );
+            let key = Some(bravebot_config::Secret::new(KEY));
+            let headers = vec![(
+                "x-team".to_string(),
+                bravebot_config::Secret::new("placeholder-team"),
+            )];
+            let outcome = match protocol {
+                Protocol::Responses => {
+                    let mut client = ResponsesClient::new(&egress, &provider, "my-deployment", key)
+                        .with_gateway_headers(headers);
+                    if streaming {
+                        client.complete_streaming(&mut policy, &request, |_| {})
+                    } else {
+                        client.complete(&mut policy, &request)
+                    }
+                }
+                Protocol::Messages => {
+                    let mut client =
+                        AnthropicClient::new(&config, &egress, &provider, "my-deployment", key)
+                            .with_gateway_headers(headers);
+                    if streaming {
+                        client.complete_streaming(&mut policy, &request, |_| {})
+                    } else {
+                        client.complete(&mut policy, &request)
+                    }
+                }
+                Protocol::Ollama => {
+                    let mut client =
+                        OllamaChatClient::new(&egress, &provider, "my-deployment", key)
+                            .with_gateway_headers(headers);
+                    if streaming {
+                        client.complete_streaming(&mut policy, &request, |_| {})
+                    } else {
+                        client.complete(&mut policy, &request)
+                    }
+                }
+                other => panic!("no client here for {other:?}"),
+            };
+
+            let first = received.recv().expect("the host was asked");
+            assert_eq!(first.header("api-key"), Some(KEY), "{case}");
+            assert_eq!(first.header("x-team"), Some("placeholder-team"), "{case}");
+            assert!(first.body.contains("a private conversation"), "{case}");
+            assert!(
+                landed.recv_timeout(Duration::from_millis(300)).is_err(),
+                "the redirect was followed: {case}"
+            );
+            assert!(
+                matches!(
+                    &outcome,
+                    Err(ChatError::Egress(bravebot_net::EgressError::Status {
+                        status: 307,
+                        ..
+                    }))
+                ),
+                "{case}: {outcome:?}"
+            );
+        }
+    }
+}
+
 /// BACKEND-76: an Azure model's `modelID` (else `id`) is the deployment name, and the request body
 /// names it where the key the person picks it by is a label. The route and the key are the entry's.
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]

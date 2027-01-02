@@ -161,7 +161,18 @@ impl Home {
         };
         let _ = std::fs::remove_dir_all(me.programs());
         std::fs::create_dir_all(me.programs()).expect("create the programs directory");
+        std::fs::create_dir_all(me.temporary()).expect("create a temporary directory");
         me
+    }
+
+    /// The temporary directory a run is given, a sibling of the home so that it holds none of the
+    /// stand-ins. The search for programs always leaves out the system temporary directory
+    /// (SANDBOX-30), so from a checkout under it, as a clone into `$TMPDIR` is, a run with no
+    /// `TMPDIR` of its own does not find the stand-in `gcloud`.
+    fn temporary(&self) -> PathBuf {
+        let mut sibling = self.path.clone().into_os_string();
+        sibling.push("-tmp");
+        PathBuf::from(sibling)
     }
 
     /// The directory a run takes as its `PATH`, a `bin` in the home as the stand-ins of `running.rs`
@@ -240,6 +251,7 @@ impl Drop for Home {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.path);
         let _ = std::fs::remove_dir_all(self.programs());
+        let _ = std::fs::remove_dir_all(self.temporary());
     }
 }
 
@@ -248,6 +260,7 @@ fn environment(command: &mut Command, home: &Home, stand_in: &StandIn) {
         .env_clear()
         .env("HOME", &home.path)
         .env("PATH", home.programs())
+        .env("TMPDIR", home.temporary())
         .env("BRAVEBOT_LOCALE", "en-US")
         .env("OLLAMA_HOST", "127.0.0.1:1")
         .env("BRAVEBOT_LM_STUDIO_HOST", "127.0.0.1:1")
