@@ -368,12 +368,13 @@ pub struct Entry {
     /// words. An export says an answer or output was shown and how long it was, and not what it
     /// said (SESSION-17).
     pub displayed_only: bool,
-    /// Whether the voice session recorded this entry from audio: what the person said, or what the
-    /// voice model said aloud.
+    /// Whether the words came in through a voice session: what the person said as it was
+    /// transcribed, what the voice model said aloud, or a line about the voice connection that can
+    /// hold the realtime server's words.
     ///
     /// Set by the code that records it from a voice event and never from the words. The summary of
     /// a delegated task skips these entries, so a line spoken while the task ran is never handed
-    /// back as the planner's reply.
+    /// back as the planner's reply, and an export counts them without writing them (SESSION-17).
     pub by_voice: bool,
     /// Why the planner made the call, for a [`Speaker::Tool`] entry read back off disk.
     ///
@@ -563,6 +564,16 @@ impl Entry {
     pub fn from_voice(mut self) -> Self {
         self.by_voice = true;
         self
+    }
+
+    /// Whether this is a reply a model of this session gave. A line a voice model spoke is not.
+    pub(crate) fn is_reply(&self) -> bool {
+        self.speaker == Speaker::Assistant && !self.by_voice
+    }
+
+    /// Whether this is a prompt that was sent to the planner. A line heard on a voice call is not.
+    pub(crate) fn is_prompt(&self) -> bool {
+        self.speaker == Speaker::User && !self.by_voice
     }
 }
 

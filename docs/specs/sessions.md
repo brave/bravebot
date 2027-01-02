@@ -929,7 +929,13 @@ the screen alone, so they are written the same way, as one sentence with the num
 line the person typed is written, because the person typed it. A file the person chose to preview
 ([MOUSE-42](mouse.md#MOUSE-42)) is written as the call `Preview` with no name and a block headed "a
 file the person chose to preview", because the click can name a file the planner was never given,
-and the lines are not written. Which entries are written this way is decided by the entry's own
+and the lines are not written. A line of a voice call, which is what the person said as it was
+transcribed, what the voice model said, and the error of a voice connection,
+is written under `## Voice` as one sentence with the number of lines and none of its words: nobody
+typed them and no model of this session wrote them. Such an error is not kept as the reason a turn
+failed either, because that reason is written here. The prompt of a task a voice model handed over
+([CMD-36](commands.md#CMD-36)) is written as a prompt, because the person confirmed it and the
+planner was given it. Which entries are written this way is decided by the entry's own
 fields, set where the entry is made, and never by reading its text.
 
 The export records no write in the trust map, as a redirection does
@@ -955,6 +961,8 @@ and how the turn ended rather than in place of any of them.
 `verified-by: bravebot_tui::manifest_answer_tests::an_untrusted_answer_is_not_written_to_an_export`
 `verified-by: bravebot_tui::sessions::a_resumed_task_list_is_exported_as_the_model_wrote_it`
 `verified-by: bravebot_tui::render::export::an_answer_released_for_the_screen_is_exported_as_its_length_and_a_reply_whole`
+`verified-by: bravebot_tui::render::export::a_line_of_a_voice_call_is_not_written_into_the_export`
+`verified-by: bravebot_tui::app::voice::a_voice_error_is_neither_exported_nor_the_reason_a_turn_failed`
 `verified-by: bravebot_tui::render::export::a_call_and_a_block_are_exported_as_the_planner_had_them_and_not_as_the_person_read_them`
 `verified-by: bravebot_tui::render::export::a_call_and_a_block_with_nothing_to_substitute_are_exported_as_drawn`
 `verified-by: bravebot_tui::render::export::a_task_is_exported_as_the_model_wrote_it_and_not_as_the_person_read_it`
@@ -2720,12 +2728,17 @@ Where a reply states what it cost, the figure is read from its usage object as a
 
 A voice session writes its start and its stop to the record, each with the voice model, the voice, the provider's session id where the provider gave one, and for a stop the outcome. The words the person spoke, as the provider transcribed them, and the words the voice model said are written as lines in the same field, each with the provider's item id where there is one, in the order they reached the session. Lines are written to the record on the next pass of the loop after they arrive, including a pass while a turn runs and before a task the voice model asked for is put to the person, and a call with no typed turn gets a first record, so a session killed during a call keeps what was said. A call still running when its session is left, by quitting, `/resume`, `/clear`, a layout change or a departure for a bot or the list, is stopped first: the words the worker still sends, such as the heard part of a reply that was playing, and the stop line are written to the record being left. A line with nothing in it is not kept.
 
+The server decides how much it sends, so what is kept of it is bounded, in characters. A transcribed or spoken line is cut to 16000, the message of an error event to 1000, and an id of a session, an item or a response to 256, and a cut string ends in `…`. The text deltas held for a reply the person speaks over stop at the same 16000. A record keeps at most 2000 voice lines, the latest ones: a line past that drops the earliest kept, from the record and from what a resume restores.
+
 The field is not the conversation. A line is not a message: no path leads from the field into a request ([SESSION-2](#SESSION-2)), and the text, which is the provider's and the person's voice and not the planner's, is data that never decides anything ([LABEL-5](labels.md#LABEL-5)). A resume restores the lines as display-only transcript entries marked as voice's, under the note that the session was resumed, and adds nothing to the conversation. A continuation save and a fork keep the lines. Undoing a session's first turn keeps the record when it holds voice lines, because a call made after that turn wrote them to it ([SESSION-19](#SESSION-19)).
 
 The content-free audit ([TRACE-1](trace.md#TRACE-1)) is not used for this text: it takes only stamped gate decisions, and no spoken line is written to it.
 
 **Why.** A voice conversation is a session's history like a typed one. Held only in memory, it would be gone when the session ends, and a resumed session would show a gap where the call had been.
 
+`verified-by: bravebot_voice::openai::text_from_the_server_is_cut_to_a_bound_in_characters`
+`verified-by: bravebot_voice::reply::the_text_held_from_deltas_stops_at_a_line`
+`verified-by: bravebot_session::sessions::a_record_keeps_the_latest_voice_lines_up_to_a_bound`
 `verified-by: bravebot_session::sessions::voice_lines_are_written_at_once_and_survive_resume_and_a_continuation_save`
 `verified-by: bravebot_session::sessions::voice_lines_of_a_session_with_no_record_yet_write_a_first_record`
 `verified-by: bravebot_session::sessions::a_fork_carries_the_voice_lines`

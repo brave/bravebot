@@ -110,6 +110,10 @@ pub enum VoiceKind {
     Assistant,
 }
 
+/// The most voice lines a record keeps. A line past it drops the earliest kept
+/// ([SESSION-44](sessions.md#SESSION-44)).
+pub const MOST_VOICE_LINES: usize = 2_000;
+
 /// One line of a voice session: its start or stop, or a spoken line
 /// ([SESSION-44](sessions.md#SESSION-44)).
 ///
@@ -3671,6 +3675,8 @@ impl Handle {
             return;
         }
         self.voice.extend(lines);
+        let past = self.voice.len().saturating_sub(MOST_VOICE_LINES);
+        self.voice.drain(..past);
         if !self.wrote {
             self.save_first_record(Vec::new());
             // Nothing was answered for this record, and a trust map with no rules reads on resume
@@ -12837,6 +12843,39 @@ mod tests {
         assert_eq!(after.voice.len(), 4);
         assert_eq!(after.voice[3].kind, VoiceKind::Stop);
         assert_eq!(recall(&root, &after).voice, after.voice);
+        Ok(())
+    }
+
+    /// SESSION-44: a record keeps no more than [`MOST_VOICE_LINES`] lines, the latest ones, in
+    /// the record on disk as in the handle. Rejects a record that grows with every line, one that
+    /// drops the new lines and keeps the first ones, and one that bounds only the handle.
+    #[test]
+    fn a_record_keeps_the_latest_voice_lines_up_to_a_bound()
+    -> Result<(), Box<dyn std::error::Error>> {
+        if !in_isolated_profile() {
+            return Ok(());
+        }
+        let root = an_empty_project("bravebot-session-voice-bound");
+        let mut handle = Handle::begin(&root, Front::Terminal, A_BUILD);
+        save_a_turn_session(&mut handle);
+        let said = |n: usize| VoiceLine::said(VoiceKind::User, &format!("line {n}"), None);
+        handle.add_voice((0..MOST_VOICE_LINES - 1).map(said).collect());
+        assert_eq!(handle.voice().len(), MOST_VOICE_LINES - 1);
+        for n in MOST_VOICE_LINES - 1..10_000 / 2 {
+            if n % 1_000 == 0 {
+                handle.add_voice(vec![said(n)]);
+            }
+        }
+        handle.add_voice((5_000..15_000).map(said).collect());
+
+        let record = load(&root, handle.id()).ok_or("the record")?;
+        assert_eq!(record.voice.len(), MOST_VOICE_LINES);
+        assert_eq!(
+            record.voice[0].text,
+            format!("line {}", 15_000 - MOST_VOICE_LINES)
+        );
+        assert_eq!(record.voice[MOST_VOICE_LINES - 1].text, "line 14999");
+        assert_eq!(handle.voice(), record.voice.as_slice());
         Ok(())
     }
 

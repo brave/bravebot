@@ -1631,7 +1631,7 @@ transcript's pane holds the latest prompt that begins above it, and the view is 
 under it. The row is `> ` and the prompt's words, each run of blanks and line breaks as one space, cut
 with `…` where they do not fit, in the ink the prompt's own rows are drawn in. What is drawn under the
 entries from the session's live state, the reply still arriving among it, belongs to the turn of the
-last prompt.
+last prompt. A line heard on a voice call ([CMD-36](commands.md#CMD-36)) is not a prompt the person typed.
 
 No prompt is drawn above the view where its first row is a row of a prompt, since that prompt is on
 the screen; where a shell command the person ran is later than the prompt, since what the command

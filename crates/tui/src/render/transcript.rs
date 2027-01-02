@@ -22,9 +22,9 @@ use crate::theme::{self, Palette};
 use crate::wrap;
 
 use super::{
-    DETAIL_MARKER, LEAD, MAX_DIFF_LINES, TURN_MARKER, activity_lines, call_rows, delegate_lines,
-    delegate_result_lines, dim, plan_lines, printable, quarantined_lines, returned_lines,
-    todo_lines,
+    DETAIL_MARKER, LEAD, MAX_DIFF_LINES, QUARANTINE_BAR, TURN_MARKER, activity_lines, call_rows,
+    delegate_lines, delegate_result_lines, dim, marked_rows, plan_lines, printable,
+    quarantined_lines, returned_lines, todo_lines,
 };
 
 /// Draw what the model said, styled rather than shown with its markdown markers.
@@ -377,6 +377,31 @@ fn speaker_lines(session: &Session, entry: &Entry, width: u16) -> Vec<Line<'stat
     speaker_laid(session, entry, width).0
 }
 
+/// A line of a voice call, behind the margin under the event it came from (CMD-36).
+///
+/// The words are drawn as they came: no markdown is read in them and no address is marked for a
+/// click. The heading is chosen from the entry's speaker, which the code that recorded it set.
+fn voice_lines(entry: &Entry, width: u16) -> Vec<Line<'static>> {
+    let margin = Span::styled(
+        format!("  {QUARANTINE_BAR} "),
+        Style::default().fg(theme::running()),
+    );
+    let heading = match entry.speaker {
+        Speaker::User => t!(voice_heard),
+        Speaker::Assistant => t!(voice_said),
+        _ => t!(voice_connection_said),
+    };
+    let mut lines = marked_rows(&margin, &[Span::styled(heading, dim())], width.into());
+    for text in entry.text.lines() {
+        lines.extend(marked_rows(
+            &margin,
+            &[Span::raw(printable(text))],
+            width.into(),
+        ));
+    }
+    lines
+}
+
 /// [`speaker_lines`], and where the blocks of a reply have their word for copying them.
 fn speaker_laid(
     session: &Session,
@@ -386,6 +411,7 @@ fn speaker_laid(
     let mut lines = Vec::new();
     let mut blocks = Vec::new();
     match entry.speaker {
+        _ if entry.by_voice => lines.extend(voice_lines(entry, width)),
         // The user's own words, echoed the way they were typed.
         Speaker::User => {
             for (index, text) in entry.text.lines().enumerate() {
@@ -459,24 +485,7 @@ fn speaker_laid(
         // A message to or from another session, apart from the prompts: the heading in the accent
         // colour and every word of the message quoted under it, wrapped and made printable so
         // neither a name nor the words can move the cursor (MSG-11).
-        Speaker::Message => {
-            for (index, text) in entry.text.lines().enumerate() {
-                let style = if index == 0 {
-                    Style::default()
-                        .fg(theme::accent())
-                        .add_modifier(Modifier::BOLD)
-                } else {
-                    Style::default()
-                };
-                let width = (width as usize).saturating_sub(LEAD).max(8);
-                for row in wrap::wrap(&printable(text), width, 0).rows {
-                    lines.push(Line::from(Span::styled(
-                        format!("{:LEAD$}{row}", ""),
-                        style,
-                    )));
-                }
-            }
-        }
+        Speaker::Message => lines.extend(message_lines(&entry.text, width)),
         // Plainly, and indented to sit under the command. No marker down the margin and no
         // markdown: this is a terminal's output, and the user is reading it as one.
         //
@@ -516,6 +525,28 @@ fn speaker_laid(
         },
     }
     (lines, blocks)
+}
+
+/// A message to or from another session: its heading, then the words quoted under it.
+fn message_lines(text: &str, width: u16) -> Vec<Line<'static>> {
+    let width = (width as usize).saturating_sub(LEAD).max(8);
+    let mut lines = Vec::new();
+    for (index, text) in text.lines().enumerate() {
+        let style = if index == 0 {
+            Style::default()
+                .fg(theme::accent())
+                .add_modifier(Modifier::BOLD)
+        } else {
+            Style::default()
+        };
+        for row in wrap::wrap(&printable(text), width, 0).rows {
+            lines.push(Line::from(Span::styled(
+                format!("{:LEAD$}{row}", ""),
+                style,
+            )));
+        }
+    }
+    lines
 }
 
 /// What follows an entry's own lines: what the call handed the planner, what the person alone may
@@ -617,20 +648,20 @@ fn push_entries(
     for (index, entry) in viewed.iter().enumerate() {
         let began = lines.len();
         entries.push(began);
-        if entry.speaker == Speaker::User {
+        if entry.is_prompt() {
             prompts.push(began);
         }
         let (own, blocks) = speaker_laid(session, entry, width);
         // The rows of a reply's words are a place a right click finds the reply (MOUSE-52). They are
         // recorded as the rows of a call and a delegate's block are, and told apart from them by the
         // entry, since only a reply has no call to expand and no delegate to open.
-        if entry.speaker == Speaker::Assistant && !entry.text.trim().is_empty() {
+        if entry.is_reply() && !entry.text.trim().is_empty() {
             calls.push((began, began + own.len(), index));
         }
         lines.extend(own);
         // The marker that leads a reply copies it (MOUSE-26). It is on the first line of the words,
         // under the line that says which definition answered where one did.
-        if entry.speaker == Speaker::Assistant && !entry.text.trim().is_empty() {
+        if entry.is_reply() && !entry.text.trim().is_empty() {
             pins.push(LinePin {
                 line: began + usize::from(entry.answered_as.is_some()),
                 column: 0,
@@ -1708,14 +1739,14 @@ fn pin_a_prompt(
 /// where the prompt has no words to draw. Which entry is a prompt is the session's record of who
 /// spoke, and nothing in the words of any entry decides it.
 fn pinned_prompt(viewed: &[Entry], holding: usize, in_the_tail: bool) -> Option<usize> {
-    if viewed.get(holding)?.speaker == Speaker::User && !in_the_tail {
+    if viewed.get(holding)?.is_prompt() && !in_the_tail {
         return None;
     }
     let at = viewed[..=holding]
         .iter()
-        .rposition(|entry| matches!(entry.speaker, Speaker::User | Speaker::Shell))?;
+        .rposition(|entry| entry.is_prompt() || entry.speaker == Speaker::Shell)?;
     let prompt = &viewed[at];
-    (prompt.speaker == Speaker::User && !prompt.text.trim().is_empty()).then_some(at)
+    (prompt.is_prompt() && !prompt.text.trim().is_empty()).then_some(at)
 }
 
 /// Draw the prompt in `row`: behind the marker and in the ink a prompt is drawn in, with its words on
@@ -1902,7 +1933,7 @@ pub(crate) fn links_of_the_latest_reply(session: &Session) -> Vec<Found> {
             session
                 .transcript
                 .get(index)
-                .is_some_and(|entry| entry.speaker == Speaker::Assistant)
+                .is_some_and(|entry| entry.is_reply())
         })
         .map(|&(first, last, _)| links_in_lines(&entries.lines[first..last], width))
         .find(|found| !found.is_empty())
@@ -2403,7 +2434,7 @@ fn place_calls(
         };
         let hit = match viewed.get(index) {
             Some(entry) if entry.delegate.is_some() => Hit::Delegate(index),
-            Some(entry) if entry.speaker == Speaker::Assistant => Hit::Words(index),
+            Some(entry) if entry.is_reply() => Hit::Words(index),
             _ => Hit::Call(index),
         };
         laid.targets.push(Target::in_transcript(
@@ -3978,6 +4009,20 @@ mod tests {
             Entry::assistant("an answer", Vec::new()),
         ];
         assert_eq!(pinned_prompt(&wordless, 1, false), None);
+    }
+
+    /// VIEW-44: what was heard on a voice call is not the prompt the rows below it answer, so it
+    /// neither takes the pin from the typed prompt nor is pinned itself.
+    #[test]
+    fn a_line_heard_on_a_voice_call_is_not_pinned_as_the_prompt() {
+        let viewed = vec![
+            Entry::user("typed"),
+            Entry::user("heard").from_voice(),
+            Entry::assistant("spoken", Vec::new()).from_voice(),
+            Entry::assistant("an answer", Vec::new()),
+        ];
+        assert_eq!(pinned_prompt(&viewed, 3, false), Some(0));
+        assert_eq!(pinned_prompt(&viewed[1..], 2, false), None);
     }
 
     /// VIEW-44. Rejects: a prompt's line breaks and runs of blanks drawn as they are, which cuts a

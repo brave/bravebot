@@ -77,7 +77,7 @@ fn calls<'a>(
 ) -> impl Iterator<Item = (usize, &'a Activity, &'a Written)> {
     let mut turn = 0;
     transcript.into_iter().filter_map(move |entry| {
-        if entry.speaker == Speaker::User {
+        if entry.is_prompt() {
             turn += 1;
         }
         let activity = entry.activity.as_ref()?;
@@ -687,6 +687,20 @@ mod tests {
 
     fn prompt(session: &mut Session, text: &str) {
         session.transcript.push(Entry::user(text));
+    }
+
+    /// FILES-2: an edit is counted under the prompt it was made under, and a line heard on a voice
+    /// call while the turn ran is no prompt.
+    #[test]
+    fn a_line_heard_on_a_voice_call_is_not_counted_as_a_prompt() {
+        let mut session = Session::new("none");
+        prompt(&mut session, "change things");
+        session.record_voice_user("heard");
+        wrote(&mut session, write("a.rs", "one\n", "two\n"));
+
+        let files = collect(session.transcript.iter());
+
+        assert_eq!(files[0].edits[0].turn, 1);
     }
 
     /// A session at its first prompt with each of `paths` written once.

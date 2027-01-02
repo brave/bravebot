@@ -739,10 +739,12 @@ fn apply_voice_events(
             VoiceEvent::CancelTask { call_id } => {
                 session.voice_cancel_asked(call_id);
             }
+            // The first and the last of these can hold the realtime server's words, so each is
+            // marked as voice's. An audio device's error is this machine's own.
             VoiceEvent::Error(message) => {
                 session
                     .transcript
-                    .push(Entry::failure(t!(voice_error, error = message)));
+                    .push(Entry::failure(t!(voice_error, error = message)).from_voice());
             }
             VoiceEvent::AudioUnavailable(message) => {
                 session
@@ -754,12 +756,15 @@ fn apply_voice_events(
                 of,
                 reason,
             } => {
-                session.transcript.push(Entry::system(t!(
-                    voice_reconnecting,
-                    attempt = attempt,
-                    of = of,
-                    reason = reason
-                )));
+                session.transcript.push(
+                    Entry::system(t!(
+                        voice_reconnecting,
+                        attempt = attempt,
+                        of = of,
+                        reason = reason
+                    ))
+                    .from_voice(),
+                );
             }
             VoiceEvent::Reconnected => {
                 session
@@ -3183,5 +3188,127 @@ mod tests {
                 .iter()
                 .any(|e| e.speaker == Speaker::Failure)
         );
+    }
+
+    /// CMD-36: a line of a call is drawn behind the quarantine margin under the event it came from,
+    /// with its characters as they came, and is the latest reply to neither `/copy` nor
+    /// the link list, and has no mouse target on its rows. The lost-connection note is drawn behind
+    /// the margin too.
+    #[test]
+    fn a_voice_line_is_drawn_apart_and_is_no_reply() {
+        let mut session = test_session();
+        session.transcript.push(Entry::user("typed prompt"));
+        session.transcript.push(Entry::assistant(
+            "typed reply https://typed.example/a".to_string(),
+            Vec::new(),
+        ));
+        session.record_voice_user("HEARD words");
+        session.record_voice_assistant("**SPOKEN** https://spoken.example/b");
+        apply_voice_events(
+            &mut session,
+            vec![
+                VoiceEvent::Error("SERVER words".to_string()),
+                VoiceEvent::Reconnecting {
+                    attempt: 1,
+                    of: 3,
+                    reason: "DROPPED words".to_string(),
+                },
+            ],
+            &mut false,
+        );
+
+        let mut terminal = Terminal::new(TestBackend::new(100, 40)).unwrap();
+        terminal
+            .draw(|frame| {
+                crate::render::draw(frame, &session);
+            })
+            .unwrap();
+        let drawn = buffer_text(&terminal);
+        let bar = crate::render::QUARANTINE_BAR;
+        for row in [
+            "HEARD words",
+            "**SPOKEN** https://spoken.example/b",
+            "Voice error: SERVER words",
+            "DROPPED words",
+        ] {
+            let line = drawn.lines().find(|line| line.contains(row));
+            assert!(
+                line.is_some_and(|line| line.trim_start().starts_with(bar)),
+                "{row} in {drawn}"
+            );
+        }
+        for heading in [t!(voice_heard), t!(voice_said), t!(voice_connection_said)] {
+            let heading = heading.to_string();
+            assert!(drawn.contains(heading.as_str()), "{heading} in {drawn}");
+        }
+        assert!(!drawn.contains("> HEARD"), "{drawn}");
+
+        let replies: Vec<&str> = session.replies_newest_first().collect();
+        assert_eq!(replies, ["typed reply https://typed.example/a"]);
+        let links: Vec<String> = crate::render::links_of_the_latest_reply(&session)
+            .iter()
+            .map(|found| format!("{found:?}"))
+            .collect();
+        assert_eq!(links.len(), 1, "{links:?}");
+        assert!(links[0].contains("typed.example"), "{links:?}");
+
+        // The typed reply is the second entry, and the only one a click finds as words to act on.
+        session.open_scroller();
+        let targets: Vec<crate::state::Hit> = crate::render::as_drawn_at(&session, 100, 40)
+            .targets
+            .iter()
+            .map(|target| target.hit)
+            .filter(|hit| {
+                use crate::state::Hit;
+                matches!(hit, Hit::Reply(_) | Hit::Words(_) | Hit::Call(_))
+            })
+            .collect();
+        assert_eq!(
+            targets,
+            [crate::state::Hit::Words(1), crate::state::Hit::Reply(1)]
+        );
+    }
+
+    /// SESSION-17: the words of a voice connection's error are in no export, and a turn that fails
+    /// after one records its own reason and not that error.
+    #[test]
+    fn a_voice_error_is_neither_exported_nor_the_reason_a_turn_failed() {
+        let mut session = test_session();
+        session.paste("do it");
+        assert!(session.submit().is_some(), "a turn began");
+        apply_voice_events(
+            &mut session,
+            vec![VoiceEvent::Error("SERVER words".to_string())],
+            &mut false,
+        );
+        session.fail(
+            "the model refused",
+            bravebot_agent::Ending::Failed(bravebot_agent::Diagnosis::of(
+                bravebot_agent::Category::Internal,
+            )),
+        );
+        apply_voice_events(
+            &mut session,
+            vec![VoiceEvent::Error("SERVER later".to_string())],
+            &mut false,
+        );
+        assert_eq!(session.failure_said(), Some("the model refused"));
+        session.record_turn(0, &bravebot_agent::Conversation::new());
+
+        let reason = session
+            .turn_history()
+            .last()
+            .and_then(|t| t.outcome.clone());
+        assert!(
+            matches!(
+                &reason,
+                Some(bravebot_session::sessions::StoredOutcome::Failed { reason })
+                    if reason == "the model refused"
+            ),
+            "{reason:?}"
+        );
+        let markdown = crate::render::as_markdown(&session, "t");
+        assert!(!markdown.contains("SERVER"), "{markdown}");
+        assert!(markdown.contains("the model refused"), "{markdown}");
     }
 }

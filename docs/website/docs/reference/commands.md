@@ -1705,7 +1705,13 @@ its name is not written), a patch hunk is written by its number and no file name
 written as the model wrote it. What a `!!` command printed, the rows of a command you stopped, and
 the answer a `/manifest` run showed you are each replaced by one sentence saying it was shown on the
 screen and how many lines it had. A file you previewed is written as a preview with no name and no
+lines. A line of a voice call (the words you spoke as they were transcribed, what the voice model
+said, or a voice connection's error) is written under `## Voice` as one sentence with the number of
 lines. The lines you typed are written as you typed them.
+
+On the screen, the lines of a voice call sit behind the margin that marks untrusted content, under a
+row saying whether they were heard, said by the voice model or came from the connection. `/copy` and
+`/open` pass over them.
 
 ## `/copy [n | block [n] | text [n]]`
 
