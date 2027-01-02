@@ -7,7 +7,7 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 
-use crate::state::{Footer, Hit, Session, Status, Target};
+use crate::state::{BoxShown, Footer, Hit, Session, Status, Target};
 use crate::theme;
 use crate::wrap;
 
@@ -468,7 +468,11 @@ fn standing_row_at(session: &Session, width: u16, second: u64) -> Line<'static> 
 }
 
 /// Draw the box, and give back the cells of its text that a click puts the caret in.
-pub(super) fn draw_input(frame: &mut Frame, area: Rect, session: &Session) -> Vec<Target> {
+pub(super) fn draw_input(
+    frame: &mut Frame,
+    area: Rect,
+    session: &Session,
+) -> (Vec<Target>, Option<BoxShown>) {
     let wrapped = wrap::wrap(
         session.input(),
         input_text_width(area.width),
@@ -477,6 +481,17 @@ pub(super) fn draw_input(frame: &mut Frame, area: Rect, session: &Session) -> Ve
     let visible = (area.height as usize).saturating_sub(2).max(1);
     let (first, rows) = wrapped.window(visible);
     let targets = text_targets(session, area, first, rows, &wrapped.starts);
+    // Nothing of the text is on screen where the borders leave it no row or no column.
+    let shown = (area.height > 2 && area.width > 5).then(|| BoxShown {
+        bytes: wrapped.starts[first]
+            ..wrapped
+                .starts
+                .get(first + rows.len())
+                .copied()
+                .unwrap_or(session.input().len()),
+        width: input_text_width(area.width),
+        rows: visible,
+    });
     let marker = session.marker_at_caret();
     let selection = session.vi_selection();
     let words = named_words(session);
@@ -664,5 +679,5 @@ pub(super) fn draw_input(frame: &mut Frame, area: Rect, session: &Session) -> Ve
     }
 
     frame.render_widget(Paragraph::new(lines).block(block), area);
-    targets
+    (targets, shown)
 }

@@ -542,6 +542,7 @@ pub(super) fn draw_hint(
     area: Rect,
     session: &Session,
     below: u16,
+    box_shown: Option<&crate::state::BoxShown>,
 ) -> (Vec<Target>, bool) {
     // The files state names its keys in the panel and keeps the figures the panel has no section
     // for (FILES-4, FILES-9). Where the panel is not drawn nothing else shows the keys, so the line
@@ -574,7 +575,9 @@ pub(super) fn draw_hint(
     // Words an outside link put in the box stay named as such until they are sent or cleared, and
     // the line says how long they are, because a long one runs past what the box shows (LINK-4).
     if let Some(characters) = session.link_prompt() {
-        let said = if characters > crate::state::LONG_LINK_PROMPT {
+        let said = if session.link_left_after(box_shown) {
+            t!(deep_link_banner_unshown, count = characters)
+        } else if characters > crate::state::LONG_LINK_PROMPT {
             t!(deep_link_banner_long, count = characters)
         } else {
             t!(deep_link_banner).to_string()

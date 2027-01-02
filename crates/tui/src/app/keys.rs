@@ -1051,6 +1051,10 @@ fn enhance_the_line(session: &mut Session) -> Action {
         session.note(t!(enhance_not_a_command, key = key));
         return Action::Redraw;
     }
+    // The enhance key hands the words to a model, and its rewrite takes the banner down (LINK-4).
+    if session.show_the_rest_of_the_link() {
+        return Action::Redraw;
+    }
     match session.draft_to_enhance() {
         Ok(draft) => Action::Enhance(session.input().to_string(), draft),
         Err(Unenhanceable::HoldsAttachment) => {
@@ -1569,6 +1573,9 @@ pub fn handle_key_with_the_sessions_map(
             session.note(t!(return_not_pressed));
             Action::Redraw
         }
+        // Before every arm that takes the line anywhere, as above. Rows of a link's words that were
+        // never drawn are not words anybody read, so the press shows them instead (LINK-4).
+        KeyCode::Enter if session.show_the_rest_of_the_link() => Action::Redraw,
         KeyCode::Enter if session.without_a_session() => answer_without_a_session(session),
         // The brief `/handoff` wrote, as the person left it. Before the command arm, since a brief
         // that happens to begin with a slash is still the brief, and after the arm that refuses a
@@ -2044,6 +2051,11 @@ pub fn handle_key_while_working(session: &mut Session, key: KeyEvent) -> Action 
     // so a return another program wrote would reach the planner when the turn in flight ended.
     if key.code == KeyCode::Enter && !session.key_arrived_alone {
         session.note(t!(return_not_pressed));
+        return Action::Redraw;
+    }
+
+    // A turn running changes nothing about what has been drawn (LINK-4).
+    if key.code == KeyCode::Enter && session.show_the_rest_of_the_link() {
         return Action::Redraw;
     }
 

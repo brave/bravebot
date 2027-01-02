@@ -5522,6 +5522,11 @@ deep-link-started-in-home = Le lien désignait { $dir }, qui n'est pas un réper
 # Sous la zone de saisie tant que les mots qu'un lien extérieur y a mis s'y trouvent encore.
 deep-link-banner = Invite d'un lien externe, pas encore envoyée  ·  lisez-la, puis Entrée l'envoie
 deep-link-banner-long = Invite d'un lien externe, { $count } caractères, non envoyée  ·  faites défiler et relisez tout d'abord
+deep-link-banner-unshown = Lien externe, { $count } caractères, pas tout vu  ·  Entrée montre la suite
+deep-link-blank-lines-removed = { $count ->
+    [one] { $count } ligne vide retirée de l'invite de ce lien
+   *[other] { $count } lignes vides retirées de l'invite de ce lien
+    }
 
 ## Un modèle que le compte ChatGPT ne propose pas
 

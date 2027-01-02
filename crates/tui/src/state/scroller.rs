@@ -15,6 +15,8 @@ const MOST_ROWS_A_STEP: u16 = 4;
 /// is then answered against the frame the person is looking at, which is the one this describes.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Laid {
+    /// The part of the line the box drew, where the frame drew the box uncovered (LINK-4).
+    pub box_shown: Option<super::BoxShown>,
     /// A confirmation accepts a key only after its last line has been drawn.
     pub retry_shown: bool,
     /// Columns the transcript was drawn in.
@@ -780,6 +782,7 @@ impl Session {
     /// wherever it was left, the wheel at rest as much as the scroller, so the lines a reply adds
     /// under it do not drag it back down.
     pub fn note_layout(&mut self, laid: Laid) {
+        self.box_drew(laid.box_shown.as_ref());
         // The frame that has just placed the words a scroller was closed on drew them at the top, and
         // the row it drew at the top is the one to hold.
         let placed = self

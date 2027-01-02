@@ -936,9 +936,11 @@ make the computer connect to the host the path names.
   earlier session. Otherwise in your home directory, and the first line of the session says so. The
   question about trusting the directory is asked as in any session.
 - **The prompt.** It is put in the box as a paste is, and is not sent. The line under the box says
-  it came from an external link, and over 1000 characters says how many there are and asks you to
-  scroll and review it. Enter sends it as your own message, as it sends any paste, so read it first.
-  The note goes when the box is emptied or the message is sent.
+  it came from an external link, and runs of blank lines are cut to one. Where the prompt is taller
+  than the box, Enter shows you the rows you have not seen yet and does not send until every row has
+  been on screen. Over 1000 characters the line also says how many there are. Enter then sends it as
+  your own message, as it sends any paste, so read it first. The note goes when the box is emptied or
+  the message is sent.
 
 Links are switched off by [`deepLinks`](../customize/configuration.md#deeplinks), and the installer
 registers nothing where `BRAVEBOT_NO_DEEP_LINKS` is set. macOS registers nothing yet.

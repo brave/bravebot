@@ -190,9 +190,12 @@ impl Session {
     pub(crate) fn set_input(&mut self, line: impl Into<String>) {
         self.handoff = false;
         self.enhanced = None;
-        // A line that arrived whole is not the one the link wrote, so its banner goes with it.
-        self.link_prompt = None;
         self.put_in_the_box(line);
+        // A line that arrived whole is not the one the link wrote, so its banner goes with it, unless
+        // it is that line coming back from where it was put aside.
+        if let Some(link) = self.link.as_mut() {
+            link.held = link.is_of(&self.input);
+        }
         self.undo.clear();
         self.inserting = None;
         self.ordinary_run_open = false;
