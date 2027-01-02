@@ -207,6 +207,22 @@ def test_exception_counts():
             str(found),
         )
 
+    # A count past fifteen is read as a count. A word missing from the audit's list is reported as a
+    # document that counts nothing, which is a warning and passes.
+    past_fifteen = in_tree(
+        {
+            "docs/development/reviewing-for-the-rule.md": "Sixteen places do branch on untrusted bytes.\n",
+            "docs/specs/labels.md": "- **Seventeen places do look at untrusted bytes.**\n",
+            PAGE_PATH: security_page("Seventeen", "seventeen"),
+        }
+    )
+    found = with_cwd(past_fifteen, lambda: list(audit.check_exception_counts()))
+    check(
+        "a stale count past fifteen is an error",
+        kinds(found) == ["exception-count-disagreement"] and found[0]["severity"] == audit.ERROR,
+        str(kinds(found)),
+    )
+
     # A ninth exception is a count the three documents can name, and a document still saying eight
     # is the drift the check exists for.
     review_nine = "Nine places do branch on untrusted bytes, deliberately.\n"
