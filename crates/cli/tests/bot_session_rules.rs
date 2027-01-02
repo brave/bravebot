@@ -12,9 +12,11 @@
 
 #![cfg(any(target_os = "linux", target_os = "macos"))]
 #![allow(clippy::disallowed_methods, reason = "the test names its program")]
-#![allow(
-    clippy::unwrap_used,
-    reason = "a test that unwraps fails at the line that did"
+#![expect(clippy::expect_used, reason = "a test fails by panicking")]
+#![expect(clippy::panic, reason = "a test fails by panicking")]
+#![expect(
+    clippy::let_underscore_must_use,
+    reason = "a failure lost here fails the test's assertions, and the scratch may not exist"
 )]
 
 use std::io::{BufRead, BufReader, Read, Write};
@@ -22,7 +24,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 
-#[allow(
+#[expect(
     dead_code,
     reason = "open_files.rs is shared by several test binaries, and this one uses only bind_mock_server"
 )]
@@ -216,7 +218,9 @@ fn driven(scratch: &Scratch, arguments: &[&str], script: &str) -> String {
         .arg("python3")
         .arg(&driver)
         .args(["-", "--squash", "--cols", "160", "--rows", "60"])
-        .args(["--answer", "600", "--"])
+        // The first key is typed once the screen is still. The cap on that wait is raised, since a key
+        // typed while a loaded machine is still starting the program is lost.
+        .args(["--settle", "60", "--answer", "600", "--"])
         .arg(env!("CARGO_BIN_EXE_bravebot"))
         .args(arguments)
         .stdin(Stdio::piped())
@@ -352,6 +356,11 @@ fn a_bot_folder_that_forbids_bypassing_puts_its_session_back_to_asking() {
         shown.contains(&squashed(bravebot_i18n::t!(
             session_bypass_made_unreachable
         ))),
+        "{shown}"
+    );
+    // Said only where the person was asked and answered no, so the mode went before the question.
+    assert!(
+        shown.contains(&squashed(bravebot_i18n::t!(session_not_trusting))),
         "{shown}"
     );
     assert!(
