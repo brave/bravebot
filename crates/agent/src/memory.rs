@@ -865,6 +865,8 @@ mod tests {
     fn a_stage_record_keeps_a_path_that_is_not_utf8() {
         use std::os::unix::ffi::OsStringExt;
         let home = crate::testutil::scratch_dir("bravebot-stage-record-bytes");
+        // A record is appended to, so one a failed run left would run into this one.
+        std::fs::remove_dir_all(&home).ok();
         let path = PathBuf::from(std::ffi::OsString::from_vec(
             b"/work/\xff/.bravebot-stage-1".to_vec(),
         ));
