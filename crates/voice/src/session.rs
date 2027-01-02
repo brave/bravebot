@@ -46,6 +46,8 @@ const MOST_REPLAYED_LINES: usize = 40;
 
 /// Most characters of one replayed line. Counted in characters so a cut never lands inside one.
 const MOST_REPLAYED_CHARS: usize = 4000;
+/// The most tool calls that wait for an answer at once.
+const MOST_OPEN_CALLS: usize = 64;
 
 /// How a session that lost its connection tries again.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1259,6 +1261,14 @@ fn run_voice_loop<S: Sink>(
 
         // 3. Poll provider events.
         let failure = match provider.poll() {
+            // A call past the most that wait at once is not taken: nobody would be told of it,
+            // and no answer to it is ever sent.
+            Ok(Some(
+                ProviderEvent::TaskRequested { .. } | ProviderEvent::CancelRequested { .. },
+            )) if open_calls.len() >= MOST_OPEN_CALLS => {
+                did_work = true;
+                None
+            }
             Ok(Some(event)) => {
                 did_work = true;
                 remember(&mut history, &event);
@@ -1311,6 +1321,8 @@ fn run_voice_loop<S: Sink>(
             audio.clear_playback();
             waiting_for_task = false;
             lost_calls.append(&mut open_calls);
+            let past = lost_calls.len().saturating_sub(MOST_OPEN_CALLS);
+            lost_calls.drain(..past);
             // The speech-stopped event of the lost connection never arrives, and a stale flag
             // would hold every status sentence until the person spoke again.
             talk.person_speaking = false;
@@ -2654,6 +2666,55 @@ mod tests {
         // passes), and the first half of the test shows the same loop does forward audio.
         thread::sleep(Duration::from_millis(100));
         assert_eq!(sent.lock().unwrap().len(), before, "muted audio was sent");
+        handle.stop_and_join();
+    }
+
+    /// The loop takes no more calls than [`MOST_OPEN_CALLS`] at once, and takes one again once a
+    /// call has been answered. Rejects a loop that keeps every call id the server sends, and one
+    /// that stops taking calls for good.
+    #[test]
+    fn a_call_past_the_most_open_at_once_is_not_taken() {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let (events, incoming) = mpsc::channel();
+        let mut handle = VoiceHandle::start_with(
+            Box::new(FedProvider {
+                incoming,
+                sent: Arc::clone(&sent),
+            }),
+            Box::new(NullAudio::default()),
+            "gpt-realtime".to_string(),
+            "alloy".to_string(),
+        );
+        let call = |n: usize| ProviderEvent::CancelRequested {
+            call_id: format!("call_{n}"),
+        };
+        let is_marker = |e: &VoiceEvent| matches!(e, VoiceEvent::Error(m) if m == "marker");
+        let taken = |seen: &[VoiceEvent]| {
+            seen.iter()
+                .filter(|e| matches!(e, VoiceEvent::CancelTask { .. }))
+                .count()
+        };
+        for n in 0..MOST_OPEN_CALLS + 5 {
+            events.send(call(n)).unwrap();
+        }
+        events
+            .send(ProviderEvent::Error("marker".to_string()))
+            .unwrap();
+        let seen = drain_until(&handle, is_marker);
+        assert_eq!(taken(&seen), MOST_OPEN_CALLS);
+
+        handle.answer_call("call_0".to_string(), "Stopped.".to_string());
+        wait_until_sent(
+            &sent,
+            |c| matches!(c, ClientCommand::SendToolResult { .. }),
+            "the answer was not sent",
+        );
+        events.send(call(1000)).unwrap();
+        events
+            .send(ProviderEvent::Error("marker".to_string()))
+            .unwrap();
+        let seen = drain_until(&handle, is_marker);
+        assert_eq!(taken(&seen), 1);
         handle.stop_and_join();
     }
 

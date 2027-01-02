@@ -9,6 +9,7 @@
 //! Nothing here reads the words of a transcript: it is counted in characters and carried.
 
 use crate::audio::SAMPLE_RATE;
+use crate::openai::MOST_LINE_CHARS;
 use std::collections::VecDeque;
 
 /// Responses remembered after they ended or were cut off, so audio and transcripts that are still
@@ -101,7 +102,11 @@ impl Replies {
             return;
         }
         match &mut self.received {
-            Some((id, text)) if id == response_id => text.push_str(delta),
+            // A server can send deltas without end, so what is held stops at a line's length.
+            Some((id, text)) if id == response_id => {
+                let room = MOST_LINE_CHARS.saturating_sub(text.chars().count());
+                text.extend(delta.chars().take(room));
+            }
             _ => self.received = Some((response_id.to_string(), delta.to_string())),
         }
     }
@@ -347,6 +352,22 @@ fn heard_part(text: String, heard: usize, queued: usize) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The deltas held for a barge-in stop at a line's length. Rejects a buffer that appends
+    /// every delta the server sends.
+    #[test]
+    fn the_text_held_from_deltas_stops_at_a_line() {
+        let mut replies = Replies::text_only();
+        replies.created("r".to_string());
+        for _ in 0..3 {
+            replies.text_delta("r", &"€".repeat(MOST_LINE_CHARS - 1));
+        }
+        let held = replies
+            .received
+            .as_ref()
+            .map(|(_, text)| text.chars().count());
+        assert_eq!(held, Some(MOST_LINE_CHARS));
+    }
 
     /// The transcripts ready to be recorded, without their item ids.
     fn texts(replies: &mut Replies) -> Vec<String> {

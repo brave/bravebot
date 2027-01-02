@@ -659,15 +659,46 @@ fn field_str<'a>(value: &'a Value, key: &str) -> &'a str {
 
 /// The id of the response a lifecycle event names: `response.id`, or a top-level `response_id`.
 fn response_id_of(value: &Value) -> String {
-    value
+    let id = value
         .pointer("/response/id")
         .and_then(Value::as_str)
-        .unwrap_or_else(|| field_str(value, "response_id"))
-        .to_string()
+        .unwrap_or_else(|| field_str(value, "response_id"));
+    cut(id, MOST_ID_CHARS)
+}
+
+/// The most characters of one line, transcribed or spoken, that is taken from the server.
+///
+/// The server decides how much it sends, up to the size of a WebSocket message, and a line is kept
+/// in the transcript and in the session record.
+pub(crate) const MOST_LINE_CHARS: usize = 16_000;
+/// The most characters of a task the voice model asks for.
+const MOST_TASK_CHARS: usize = 4_000;
+/// The most characters of the message of an error event.
+const MOST_ERROR_CHARS: usize = 1_000;
+/// The most characters of an id the server names: a session, an item, a response or a call.
+const MOST_ID_CHARS: usize = 256;
+
+/// `text`, or where it holds more than `most` characters, its start ending in `…`, `most` in all.
+fn cut(text: &str, most: usize) -> String {
+    if text.chars().nth(most).is_none() {
+        return text.to_string();
+    }
+    let mut kept: String = text.chars().take(most.saturating_sub(1)).collect();
+    kept.push('…');
+    kept
+}
+
+/// The id in `value` under `key`, no longer than [`MOST_ID_CHARS`].
+fn field_id(value: &Value, key: &str) -> String {
+    cut(field_str(value, key), MOST_ID_CHARS)
 }
 
 fn parse_function_call_done(value: &Value) -> Option<ProviderEvent> {
     let call_id = field_str(value, "call_id").to_string();
+    // A call is answered under its own id, so one too long to keep is not taken at all.
+    if call_id.chars().nth(MOST_ID_CHARS).is_some() {
+        return None;
+    }
     if field_str(value, "name") == CANCEL_TASK_TOOL_NAME {
         return (!call_id.is_empty()).then_some(ProviderEvent::CancelRequested { call_id });
     }
@@ -682,7 +713,7 @@ fn parse_function_call_done(value: &Value) -> Option<ProviderEvent> {
         .and_then(Value::as_str)
         .unwrap_or("{}");
     let args: Value = serde_json::from_str(args_raw).unwrap_or(Value::Null);
-    let task = field_str(&args, "task").trim().to_string();
+    let task = cut(field_str(&args, "task").trim(), MOST_TASK_CHARS);
     if call_id.is_empty() || task.is_empty() {
         return None;
     }
@@ -694,18 +725,18 @@ const SESSION_EXPIRED_CODE: &str = "session_expired";
 
 /// An assistant text delta, or `None` when the delta is empty.
 fn assistant_text_delta(value: &Value) -> Option<ProviderEvent> {
-    let delta = field_str(value, "delta").to_string();
+    let delta = cut(field_str(value, "delta"), MOST_LINE_CHARS);
     (!delta.is_empty()).then(|| ProviderEvent::AssistantTextDelta {
-        response_id: field_str(value, "response_id").to_string(),
+        response_id: field_id(value, "response_id"),
         delta,
     })
 }
 
 /// The finished assistant text read from `text_field`, or `None` when it is blank.
 fn assistant_text_done(value: &Value, text_field: &str) -> Option<ProviderEvent> {
-    let text = field_str(value, text_field).trim().to_string();
+    let text = cut(field_str(value, text_field).trim(), MOST_LINE_CHARS);
     (!text.is_empty()).then(|| ProviderEvent::AssistantTextDone {
-        response_id: field_str(value, "response_id").to_string(),
+        response_id: field_id(value, "response_id"),
         text,
     })
 }
@@ -725,19 +756,19 @@ pub fn parse_server_event(raw: &str) -> Result<Option<ProviderEvent>, VoiceError
             let session_id = value
                 .pointer("/session/id")
                 .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
+                .unwrap_or("");
+            let session_id = cut(session_id, MOST_ID_CHARS);
             Ok(Some(ProviderEvent::SessionReady { session_id }))
         }
         "input_audio_buffer.speech_started" => Ok(Some(ProviderEvent::UserSpeechStarted)),
         "input_audio_buffer.speech_stopped" => Ok(Some(ProviderEvent::UserSpeechStopped)),
         "conversation.item.input_audio_transcription.completed" => {
-            let text = field_str(&value, "transcript").trim().to_string();
+            let text = cut(field_str(&value, "transcript").trim(), MOST_LINE_CHARS);
             if text.is_empty() {
                 Ok(None)
             } else {
                 Ok(Some(ProviderEvent::UserTranscript {
-                    item_id: field_str(&value, "item_id").to_string(),
+                    item_id: field_id(&value, "item_id"),
                     text,
                 }))
             }
@@ -754,8 +785,8 @@ pub fn parse_server_event(raw: &str) -> Result<Option<ProviderEvent>, VoiceError
             let samples = decode_pcm16_base64(b64)?;
             Ok(
                 (!samples.is_empty()).then(|| ProviderEvent::AssistantAudioDelta {
-                    response_id: field_str(&value, "response_id").to_string(),
-                    item_id: field_str(&value, "item_id").to_string(),
+                    response_id: field_id(&value, "response_id"),
+                    item_id: field_id(&value, "item_id"),
                     samples,
                 }),
             )
@@ -777,9 +808,8 @@ pub fn parse_server_event(raw: &str) -> Result<Option<ProviderEvent>, VoiceError
             let message = value
                 .pointer("/error/message")
                 .and_then(Value::as_str)
-                .unwrap_or("unknown realtime API error")
-                .to_string();
-            Ok(Some(ProviderEvent::Error(message)))
+                .unwrap_or("unknown realtime API error");
+            Ok(Some(ProviderEvent::Error(cut(message, MOST_ERROR_CHARS))))
         }
         _ => Ok(None),
     }
@@ -1566,6 +1596,102 @@ mod tests {
             ),
             Ok(Some(ProviderEvent::Error("bad".to_string())))
         );
+    }
+
+    /// CMD-36, SESSION-44: every string the server sends is cut to its bound, counted in
+    /// characters, and one at its bound is passed on whole. Rejects a parser that passes any of
+    /// them on whole, one that cuts by bytes, and one that cuts a string that fits.
+    #[test]
+    fn text_from_the_server_is_cut_to_a_bound_in_characters() {
+        // A character of three bytes, so a bound counted in bytes gives another length.
+        let text_of = |length: usize| "€".repeat(length);
+        let parsed = |event: Value| parse_server_event(&event.to_string());
+        type Read = fn(ProviderEvent) -> Option<String>;
+        type Event = fn(&str) -> Value;
+        let cases: [(usize, Event, Read); 7] = [
+            (
+                MOST_LINE_CHARS,
+                |t| json!({"type": "conversation.item.input_audio_transcription.completed", "transcript": t}),
+                |e| match e {
+                    ProviderEvent::UserTranscript { text, .. } => Some(text),
+                    _ => None,
+                },
+            ),
+            (
+                MOST_LINE_CHARS,
+                |t| json!({"type": "response.output_audio_transcript.done", "transcript": t}),
+                |e| match e {
+                    ProviderEvent::AssistantTextDone { text, .. } => Some(text),
+                    _ => None,
+                },
+            ),
+            (
+                MOST_LINE_CHARS,
+                |t| json!({"type": "response.output_text.delta", "delta": t}),
+                |e| match e {
+                    ProviderEvent::AssistantTextDelta { delta, .. } => Some(delta),
+                    _ => None,
+                },
+            ),
+            (
+                MOST_TASK_CHARS,
+                |t| {
+                    json!({
+                        "type": "response.function_call_arguments.done",
+                        "name": RUN_TASK_TOOL_NAME,
+                        "call_id": "c",
+                        "arguments": json!({ "task": t }).to_string(),
+                    })
+                },
+                |e| match e {
+                    ProviderEvent::TaskRequested { task, .. } => Some(task),
+                    _ => None,
+                },
+            ),
+            (
+                MOST_ERROR_CHARS,
+                |t| json!({"type": "error", "error": {"message": t}}),
+                |e| match e {
+                    ProviderEvent::Error(message) => Some(message),
+                    _ => None,
+                },
+            ),
+            (
+                MOST_ID_CHARS,
+                |t| json!({"type": "session.created", "session": {"id": t}}),
+                |e| match e {
+                    ProviderEvent::SessionReady { session_id } => Some(session_id),
+                    _ => None,
+                },
+            ),
+            (
+                MOST_ID_CHARS,
+                |t| json!({"type": "conversation.item.input_audio_transcription.completed", "transcript": "a", "item_id": t}),
+                |e| match e {
+                    ProviderEvent::UserTranscript { item_id, .. } => Some(item_id),
+                    _ => None,
+                },
+            ),
+        ];
+        for (most, event, read) in cases {
+            for (sent, kept) in [(most, most), (most + 1, most), (1_000_000, most)] {
+                let got = parsed(event(&text_of(sent)))
+                    .expect("parses")
+                    .and_then(read)
+                    .expect("the event");
+                assert_eq!(got.chars().count(), kept, "{sent} sent, bound {most}");
+                assert_eq!(got.ends_with('…'), sent > most, "{sent} sent, bound {most}");
+            }
+        }
+        let call = |id: String| {
+            parsed(json!({
+                "type": "response.function_call_arguments.done",
+                "name": CANCEL_TASK_TOOL_NAME,
+                "call_id": id,
+            }))
+        };
+        assert!(matches!(call(text_of(MOST_ID_CHARS)), Ok(Some(_))));
+        assert_eq!(call(text_of(MOST_ID_CHARS + 1)), Ok(None));
     }
 
     /// A replay becomes one item per line, in order and with the role it was said in, and asks

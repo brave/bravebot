@@ -36,8 +36,6 @@ pub struct VoiceUi {
     pub model: Option<String>,
     /// Active voice persona name, when voice mode is running.
     pub voice: Option<String>,
-    /// Streaming transcript of the assistant's current spoken reply.
-    pub streaming_reply: String,
 }
 
 impl VoiceUi {
@@ -73,16 +71,12 @@ impl VoiceUi {
                     self.reset();
                 }
             }
-            VoiceEvent::AssistantDelta(delta) => {
-                self.streaming_reply.push_str(delta);
-            }
-            VoiceEvent::AssistantSaid { .. } => {
-                self.streaming_reply.clear();
-            }
             VoiceEvent::Stopped => {
                 self.reset();
             }
             VoiceEvent::UserSaid { .. }
+            | VoiceEvent::AssistantDelta(_)
+            | VoiceEvent::AssistantSaid { .. }
             | VoiceEvent::Ready { .. }
             | VoiceEvent::RunTask { .. }
             | VoiceEvent::CancelTask { .. }
@@ -104,7 +98,6 @@ impl VoiceUi {
         self.muted = false;
         self.model = None;
         self.voice = None;
-        self.streaming_reply.clear();
     }
 }
 
@@ -221,7 +214,6 @@ impl Session {
         self.voice.muted = false;
         self.voice.model = Some(model);
         self.voice.voice = Some(voice);
-        self.voice.streaming_reply.clear();
     }
 
     /// Mark voice mode off and clear transient streaming state.

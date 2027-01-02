@@ -2539,6 +2539,11 @@ one waits is declined the same way. A declined task starts no turn, writes nothi
 to the transcript, and is answered to the voice model with a fixed sentence the program wrote, so the
 voice session leaves its waiting state.
 
+The voice model's task is cut to 4000 characters before it is put to the person, ending in `…`
+where it was longer, so a task is confirmed and run as the same bounded text. A `run_task` or
+`cancel_task` call whose id is longer than 256 characters is not taken, and neither is one made
+while 64 calls already wait for an answer.
+
 The question shows, and a confirmed task's turn is begun with, the task as the voice model wrote it
 followed by the tail of the conversation as the voice session heard it: the person's lines as the
 speech service transcribed them and the voice model's own lines, each labelled by the event it came
@@ -2602,6 +2607,8 @@ hold a file's text or a web page, would go to a hosted model unbounded and unrec
 the person is the only thing that can say the audio was theirs, and a count and a plan fixed before
 the reply exists bound what leaves without the program reading the reply.
 
+`verified-by: bravebot_voice::openai::text_from_the_server_is_cut_to_a_bound_in_characters`
+`verified-by: bravebot_voice::session::a_call_past_the_most_open_at_once_is_not_taken`
 `verified-by: bravebot_tui::confirm::voice::the_question_shows_the_task_behind_the_margin`
 `verified-by: bravebot_tui::confirm::voice::only_a_y_runs_the_task_and_every_other_answer_declines`
 `verified-by: bravebot_tui::confirm::voice::the_task_s_words_do_not_change_what_a_key_does`
