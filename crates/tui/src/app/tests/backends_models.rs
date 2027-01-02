@@ -776,8 +776,8 @@ fn the_picker_asks_every_gateway_at_once_and_lists_them_in_the_configurations_or
     assert!(picker.problems.is_empty(), "{:?}", picker.problems);
 }
 
-/// A loopback gateway listing the one model `id`, after waiting `delay`.
-fn a_gateway_that_answers_after(delay: std::time::Duration, id: &'static str) -> String {
+/// A loopback gateway listing the one model `id`, once `release`'s sender is dropped.
+fn a_gateway_that_answers_once(release: std::sync::mpsc::Receiver<()>, id: &'static str) -> String {
     use std::io::{BufRead, BufReader, Write};
 
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -789,7 +789,8 @@ fn a_gateway_that_answers_after(delay: std::time::Duration, id: &'static str) ->
             while matches!(reader.read_line(&mut header), Ok(read) if read > 2) {
                 header.clear();
             }
-            std::thread::sleep(delay);
+            // Returns, with an error, when the sender is dropped.
+            release.recv().ok();
             let body = format!(r#"{{"data": [{{"id": "{id}"}}]}}"#);
             let response = format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -807,18 +808,20 @@ fn a_gateway_that_answers_after(delay: std::time::Duration, id: &'static str) ->
 /// something to draw while the slow one is still in flight.
 ///
 /// The regression this rejects is a background asker built on the whole-roster `ask`, which would
-/// send nothing until both gateways, and Brave's never-asked slot, have all answered: the fast
-/// gateway's row and the final `Done` would arrive together, not hundreds of milliseconds apart.
+/// send nothing until both gateways have answered. The slow
+/// gateway answers only once the fast one's row has arrived, so such an asker sends that row only
+/// after it has given up on the slow gateway, and the slow gateway's row is then missing.
 #[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn the_picker_shows_a_fast_gateways_rows_before_a_slower_one_answers() {
     use crate::model_prompt::Listed;
 
-    let slow = a_gateway_that_answers_after(std::time::Duration::from_millis(250), "slow-model");
-    let fast = a_gateway_that_answers_after(std::time::Duration::ZERO, "fast-model");
+    let (release, held) = std::sync::mpsc::channel();
+    let slow = a_gateway_that_answers_once(held, "slow-model");
+    let fast = a_gateway_that_answers_once(std::sync::mpsc::channel().1, "fast-model");
     let config = a_config_with_gateways_naming_no_models(&[&slow, &fast]);
 
     let (send, receive) = std::sync::mpsc::channel();
-    let began = std::time::Instant::now();
     std::thread::spawn(move || {
         roster_streaming(
             &config,
@@ -829,29 +832,42 @@ fn the_picker_shows_a_fast_gateways_rows_before_a_slower_one_answers() {
         );
     });
 
-    let arrivals: Vec<(Listed, std::time::Duration)> = receive
-        .iter()
-        .map(|message| (message, began.elapsed()))
-        .collect();
+    let lists = |message: &Listed, key: &str| matches!(message, Listed::Settled { rows, .. } if rows.iter().any(|row| row.key == key));
+    loop {
+        let message = receive
+            .recv_timeout(std::time::Duration::from_secs(60))
+            .expect("the fast gateway's row arrived while the slow one was held");
+        assert!(
+            !matches!(message, Listed::Done),
+            "the asker finished without the fast gateway's row"
+        );
+        if lists(&message, "two/fast-model") {
+            break;
+        }
+    }
+    drop(release);
 
-    let fast_at = arrivals
-        .iter()
-        .find_map(|(message, at)| match message {
-            Listed::Settled { rows, .. } if rows.iter().any(|row| row.key == "two/fast-model") => {
-                Some(*at)
-            }
-            _ => None,
-        })
-        .unwrap();
-    let done_at = arrivals
-        .iter()
-        .find_map(|(message, at)| matches!(message, Listed::Done).then_some(*at))
-        .unwrap();
+    loop {
+        let message = receive
+            .recv_timeout(std::time::Duration::from_secs(60))
+            .expect("the slow gateway's row arrived once it was released");
+        // Finishing without it means the slow gateway was given up on before the release.
+        assert!(
+            !matches!(message, Listed::Done),
+            "the fast gateway's row waited until the slow one was given up on"
+        );
+        if lists(&message, "one/slow-model") {
+            break;
+        }
+    }
 
-    assert!(
-        done_at - fast_at > std::time::Duration::from_millis(100),
-        "the fast gateway's row waited on the slow one: fast {fast_at:?}, done {done_at:?}"
-    );
+    // Without `Done` the picker reports the listing as lost.
+    while !matches!(
+        receive
+            .recv_timeout(std::time::Duration::from_secs(60))
+            .expect("the asker said it was done"),
+        Listed::Done
+    ) {}
 }
 
 /// BACKEND-64: asking for the window of the model a session opened on adopts nothing by

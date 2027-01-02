@@ -204,6 +204,9 @@ pub struct Host {
     copying: Option<(JoinHandle<()>, Arc<AtomicUsize>)>,
     /// Clients that connected while the test waited for another.
     arrived: RefCell<VecDeque<Client>>,
+    /// Every line the methods of `Host` have taken from `said`, in order, including those a wait
+    /// passed over. A line a test receives from `said` itself is not here.
+    heard: RefCell<Vec<String>>,
 }
 
 impl Host {
@@ -229,11 +232,14 @@ impl Host {
         let deadline = Instant::now() + PATIENCE;
         let mut heard = Vec::new();
         while let Some(left) = deadline.checked_duration_since(Instant::now()) {
-            match self.said.recv_timeout(left) {
-                Ok(line) if wanted.iter().any(|wanted| line.contains(wanted)) => return line,
-                Ok(line) => heard.push(line),
-                Err(_) => break,
+            let Ok(line) = self.said.recv_timeout(left) else {
+                break;
+            };
+            self.heard.borrow_mut().push(line.clone());
+            if wanted.iter().any(|wanted| line.contains(wanted)) {
+                return line;
             }
+            heard.push(line);
         }
         panic!("the host never said any of {wanted:?}; it said {heard:?}")
     }
@@ -241,6 +247,42 @@ impl Host {
     /// The next line the host says that holds `wanted`.
     pub fn says(&self, wanted: &str) -> String {
         self.says_any(&[wanted])
+    }
+
+    /// The names of the clients the host has said it is starting, in the lines read so far. The
+    /// host says so before it starts one, so a client started before a line that has been read is
+    /// listed here.
+    pub fn started_so_far(&self) -> Vec<String> {
+        self.heard
+            .borrow()
+            .iter()
+            .filter_map(|line| line.strip_prefix("bravebot-host: starting client "))
+            .map(str::to_string)
+            .collect()
+    }
+
+    /// How many of the lines read so far hold `wanted`.
+    pub fn times_said(&self, wanted: &str) -> usize {
+        self.heard
+            .borrow()
+            .iter()
+            .filter(|line| line.contains(wanted))
+            .count()
+    }
+
+    /// The names of every client the host said it started, for a host that has ended. Reads its
+    /// error output to the end, so no start is still to come.
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    pub fn started_in_all(&self) -> Vec<String> {
+        loop {
+            match self.said.recv_timeout(PATIENCE) {
+                Ok(line) => self.heard.borrow_mut().push(line),
+                Err(mpsc::RecvTimeoutError::Disconnected) => return self.started_so_far(),
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    panic!("the host's error output never ended")
+                }
+            }
+        }
     }
 
     /// A host that is left at its startup question, if it puts one.
@@ -315,6 +357,7 @@ impl Host {
             relay_path: start.relay.to_path_buf(),
             copying: Some(copying),
             arrived: RefCell::default(),
+            heard: RefCell::default(),
         }
     }
 
