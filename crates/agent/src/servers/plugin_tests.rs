@@ -366,6 +366,7 @@ fn a_plugin_whose_files_changed_starts_no_server_before_or_after_its_question() 
 ///
 /// Rejects: a last check that reads only the record as it is now, and one that compares only the
 /// tree's digest, which a reinstall of the same files leaves as it was.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 #[test]
 fn a_server_whose_plugin_was_replaced_while_its_question_waited_is_not_started() {
     for (name, replace) in [
@@ -381,8 +382,10 @@ fn a_server_whose_plugin_was_replaced_while_its_question_waited_is_not_started()
         // Closes each connection as it arrives, so a start that is made fails at once.
         std::thread::spawn(move || {
             for stream in listener.incoming() {
+                // Sent before the close, which is what lets the start return.
+                let sent = sender.send(());
                 drop(stream);
-                if sender.send(()).is_err() {
+                if sent.is_err() {
                     break;
                 }
             }
