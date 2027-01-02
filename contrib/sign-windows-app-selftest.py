@@ -255,6 +255,8 @@ class SignWindowsAppTest(Fixture):
                 m for m in members if m[0] != f'{ROOT}/resources/bravebot-rpc.exe'],
             'no files helper': lambda members: [
                 m for m in members if m[0] != f'{ROOT}/resources/bravebot-ui-files.exe'],
+            'no editor server': lambda members: [
+                m for m in members if m[0] != f'{ROOT}/resources/bravebot-acp.exe'],
             'no icon': lambda members: [m for m in members if m[0] != f'{ROOT}/resources/icon.ico'],
             'two bundles': lambda members: members + [('Brave Bot-win32-arm64', None)],
             'an unknown architecture': lambda members: [
