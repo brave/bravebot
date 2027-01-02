@@ -2527,7 +2527,8 @@ impl Workspace {
             true,
             |resolved, proof, in_place| {
                 let body = contents.clone().declassify(proof);
-                put_staged(resolved, in_place, |file| {
+                let record = self.stage_record(contents.label());
+                put_staged(resolved, in_place, record.as_ref(), |file| {
                     use std::io::Write;
                     #[cfg(test)]
                     if let Some(written) = locked(&self.staged_write_fails_after).take() {
@@ -2662,7 +2663,12 @@ impl Workspace {
             label,
             expected,
             true,
-            |resolved, proof, in_place| put_staged(resolved, in_place, |file| fill(file, proof)),
+            |resolved, proof, in_place| {
+                let record = self.stage_record(label);
+                put_staged(resolved, in_place, record.as_ref(), |file| {
+                    fill(file, proof)
+                })
+            },
         )
     }
 
@@ -2671,6 +2677,18 @@ impl Workspace {
     #[cfg(test)]
     pub(crate) fn fail_staged_write_after(&self, bytes: usize) {
         *locked(&self.staged_write_fails_after) = Some(bytes);
+    }
+
+    /// The record for the stage of a body labelled `label`: none for a trusted body, whose bytes
+    /// are no less trusted under another name, nor where there is no state directory.
+    fn stage_record(&self, label: bravebot_core::label::Label) -> Option<StageRecord<'_>> {
+        if label.integrity != bravebot_core::label::Integrity::Untrusted {
+            return None;
+        }
+        Some(StageRecord {
+            workspace: self,
+            home: self.memories()?,
+        })
     }
 
     /// The part of a write every body shares: reserve the path, capture what was there, release
@@ -5978,7 +5996,12 @@ impl Workspace {
                     }
                     directories.push((path, name));
                 }
-                Kind::File if !self.in_the_stores(&path) => files.push(path),
+                // A staged write's file is no file of the project's (WRITE-10).
+                Kind::File
+                    if !self.in_the_stores(&path) && !bravebot_core::trust::is_stage(&path) =>
+                {
+                    files.push(path)
+                }
                 Kind::File | Kind::Other => {}
             }
         }
@@ -6460,6 +6483,46 @@ fn open_truncated_beneath(resolved: &Path, known_names: u64) -> std::io::Result<
     }
 }
 
+/// Where the stage of an untrusted body is written down, so one a crash leaves is still distrusted
+/// by a later session in this working directory (WRITE-10).
+///
+/// A read of the stage by its own name is untrusted without this. The record is what a question
+/// about a whole directory, which a recursive `run` line asks, finds.
+struct StageRecord<'a> {
+    workspace: &'a Workspace,
+    home: &'a Path,
+}
+
+impl StageRecord<'_> {
+    /// Record the stage at `path` until it is gone.
+    fn hold(&self, path: &Path) -> std::io::Result<StageHold> {
+        let key = self.workspace.trust_key(&path.display().to_string());
+        Ok(StageHold {
+            line: crate::memory::record_stage(self.home, &key_of(self.workspace.root()), &key)?,
+            path: path.to_path_buf(),
+        })
+    }
+}
+
+/// A stage's record, removed once the stage has been renamed or removed.
+struct StageHold {
+    line: PathBuf,
+    path: PathBuf,
+}
+
+impl Drop for StageHold {
+    fn drop(&mut self) {
+        let gone = matches!(
+            std::fs::symlink_metadata(&self.path),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound
+        );
+        if gone {
+            // A record left behind names a file that is not there, which its reader skips.
+            std::fs::remove_file(&self.line).ok();
+        }
+    }
+}
+
 /// Fill a stage beside `resolved` with `fill` and rename it over `resolved` once `fill` returns
 /// `Ok`. On any error the stage is removed, and an error from `fill` leaves `resolved` holding
 /// what it held.
@@ -6473,6 +6536,7 @@ fn open_truncated_beneath(resolved: &Path, known_names: u64) -> std::io::Result<
 fn put_staged(
     resolved: &Path,
     in_place: Option<u64>,
+    record: Option<&StageRecord>,
     fill: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
     let parent = resolved
@@ -6485,6 +6549,8 @@ fn put_staged(
     // stage copied into the file in place never takes a mode, so it stays private.
     let replacing = in_place.is_some()
         || std::fs::symlink_metadata(resolved).is_ok_and(|found| found.is_file());
+    // Declared before the stage, so it is dropped after it and sees whether the file is gone.
+    let _held;
     // A writable file in a directory that refuses new files cannot be written this way. The
     // error says so, since the file itself is not what refused.
     let mut staged = Staged::create_in(parent, replacing).map_err(|e| {
@@ -6496,6 +6562,11 @@ fn put_staged(
             ),
         )
     })?;
+    // While the stage is still empty, so a crash at any later point finds its name recorded.
+    _held = match record {
+        Some(record) => Some(record.hold(&staged.path)?),
+        None => None,
+    };
     fill(staged.file())?;
     if let Some(known_names) = in_place {
         return staged.copy_into(resolved, known_names);
@@ -6581,7 +6652,12 @@ impl Staged {
     /// 0600 on unix; any other is created with the default mode, which the umask narrows.
     fn create_in(directory: &Path, private: bool) -> std::io::Result<Self> {
         Self::create_in_named(directory, private, || {
-            format!(".bravebot-stage-{:032x}", crate::home::unpredictable()).into()
+            format!(
+                "{}{:032x}",
+                bravebot_core::trust::STAGE_PREFIX,
+                crate::home::unpredictable()
+            )
+            .into()
         })
     }
 
@@ -9096,7 +9172,7 @@ mod tests {
             Label::trusted_public(),
             None,
             None,
-            |file, _| {
+            |file: &mut std::fs::File, _| {
                 use std::io::Write;
                 file.write_all(b"the replacement\n")
             },
@@ -9418,7 +9494,7 @@ mod tests {
                 Label::trusted_public(),
                 None,
                 None,
-                |file, _| {
+                |file: &mut std::fs::File, _| {
                     use std::io::Write;
                     during = Some((names_in(&root), names_in(&root.join("real"))));
                     file.write_all(b"the replacement\n")
@@ -9532,6 +9608,220 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
+    /// A workspace trusted as a whole, with a state directory beside it, and a policy over the
+    /// authority that the writes of a test and its readers share.
+    struct Staging {
+        _base: tempfile::TempDir,
+        root: PathBuf,
+        home: PathBuf,
+        workspace: Workspace,
+        authority: bravebot_core::file_authority::FileAuthority,
+    }
+
+    impl Staging {
+        fn new() -> Self {
+            let base = tempfile::tempdir().unwrap();
+            let base_path = base.path().canonicalize().unwrap();
+            let root = base_path.join("work");
+            let home = base_path.join("state");
+            std::fs::create_dir_all(&root).unwrap();
+            std::fs::create_dir_all(&home).unwrap();
+            let workspace = Workspace::new(&root)
+                .unwrap()
+                .keeping_memories(Some(home.clone()));
+            let mut trust = bravebot_core::TrustStore::new(workspace.root());
+            trust.trust(".");
+            Self {
+                _base: base,
+                root,
+                home,
+                workspace,
+                authority: bravebot_core::file_authority::FileAuthority::new(trust),
+            }
+        }
+
+        fn policy<'a>(
+            &self,
+            sink: &'a mut bravebot_core::RecordingSink,
+        ) -> Policy<'a, bravebot_core::RecordingSink> {
+            let mut routing = bravebot_core::Routing::new();
+            routing.insert_trusted("task", "write");
+            Policy::begin(
+                routing,
+                bravebot_core::ReleasePlan::new(),
+                bravebot_core::CapabilitySet::from_iter([
+                    Capability::FileRead,
+                    Capability::FileWrite,
+                ]),
+                sink,
+            )
+            .unwrap()
+            .with_file_authority(self.authority.clone())
+        }
+
+        /// Stream `body` to page.txt under `label`, and ask `during` about the stage once its
+        /// bytes are in it.
+        fn stream(&self, label: Label, during: impl Fn(&str)) -> Result<(), WorkspaceError> {
+            use std::io::Write as _;
+            let mut sink = bravebot_core::RecordingSink::new();
+            let mut policy = self.policy(&mut sink);
+            policy.issue_grant("file_write", "path", "page.txt".to_string());
+            self.workspace
+                .write_streamed_endorsed(
+                    &mut policy,
+                    &Labelled::new("page.txt".to_string(), Label::untrusted_public()),
+                    label,
+                    None,
+                    None,
+                    |file: &mut std::fs::File, _| {
+                        file.write_all(b"STAGED_BODY\n")?;
+                        during(&self.stages()[0]);
+                        Ok(())
+                    },
+                )
+                .map(drop)
+        }
+
+        fn stages(&self) -> Vec<String> {
+            std::fs::read_dir(&self.root)
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+                .filter(|name| name.starts_with(".bravebot-stage-"))
+                .collect()
+        }
+
+        /// The map a later session in this directory starts its turns from.
+        fn later_session(&self) -> bravebot_core::TrustStore {
+            let mut trust = bravebot_core::TrustStore::new(self.workspace.root());
+            trust.trust(".");
+            crate::memory::with_recorded(&trust, &self.workspace, Some(&self.home))
+        }
+
+        fn records(&self) -> usize {
+            std::fs::read_dir(self.home.join("staged"))
+                .into_iter()
+                .flatten()
+                .map(|of| std::fs::read_dir(of.unwrap().path()).unwrap().count())
+                .sum()
+        }
+    }
+
+    /// TRUST-4, WRITE-10: while a body is being written to its stage, the stage is untrusted to a
+    /// reader on the same file authority, under every spelling a folding volume opens as it. A
+    /// stage that took the rule of its directory would read as trusted in a vouched-for one. No
+    /// yes is offered for it either, since none could open it.
+    #[test]
+    fn a_stage_being_written_is_not_read_as_its_directory_is() {
+        let staging = Staging::new();
+        let asked = std::cell::Cell::new(false);
+
+        staging
+            .stream(Label::untrusted_public(), |stage| {
+                let mut sink = bravebot_core::RecordingSink::new();
+                let mut policy = staging.policy(&mut sink);
+                let none: &[String] = &[];
+                assert!(!policy.read_is_quarantined_under_names("other.txt", none, true));
+                assert!(policy.read_is_quarantined_under_names(stage, none, true));
+                let shouted = stage.to_uppercase();
+                assert!(policy.read_is_quarantined_under_names(&shouted, none, true));
+                assert!(!policy.should_offer_vouch(stage, none, true));
+                asked.set(true);
+            })
+            .unwrap();
+
+        assert!(asked.get(), "the stage was never asked about");
+    }
+
+    /// WRITE-10: a crash before the rename leaves the stage. A search and a listing leave it out,
+    /// and a later session in the directory distrusts it by a rule, so a question about the whole
+    /// directory finds it. A name rule alone would answer the whole directory as trusted.
+    #[test]
+    fn a_stage_a_crash_left_is_out_of_walks_and_distrusted_by_a_later_session() {
+        use bravebot_core::label::Integrity;
+        let staging = Staging::new();
+        std::fs::write(staging.root.join("kept.txt"), "STAGED_BODY kept\n").unwrap();
+        PERSISTENCE.with(|state| {
+            *state.borrow_mut() = Persistence {
+                reached: Vec::new(),
+                stop: Some(("rename", Stop::Crash)),
+            };
+        });
+
+        staging
+            .stream(Label::untrusted_public(), |_| {})
+            .unwrap_err();
+
+        let [stage] = &staging.stages()[..] else {
+            panic!("no stage was left: {:?}", staging.stages());
+        };
+        let mut sink = bravebot_core::RecordingSink::new();
+        let mut policy = staging.policy(&mut sink);
+        let found = staging
+            .workspace
+            .grep(
+                &mut policy,
+                &[Labelled::trusted("STAGED_BODY".to_string())],
+                &Labelled::trusted(".".to_string()),
+                None,
+                true,
+                0,
+            )
+            .unwrap();
+        let proof = policy.authorise_display_release("test inspects the search");
+        let found = format!("{:?}", found.declassify(&proof).matches);
+        assert!(found.contains("kept.txt"), "{found}");
+        assert!(!found.contains(".bravebot-stage-"), "{found}");
+
+        let later = staging.later_session();
+        assert_eq!(later.integrity_of("kept.txt"), Some(Integrity::Trusted));
+        assert_eq!(later.integrity_of(stage), Some(Integrity::Untrusted));
+        assert_eq!(later.integrity_beneath(""), Some(Integrity::Untrusted));
+
+        // Once the file is gone its record distrusts nothing.
+        std::fs::remove_file(staging.root.join(stage)).unwrap();
+        assert_eq!(
+            staging.later_session().integrity_beneath(""),
+            Some(Integrity::Trusted)
+        );
+    }
+
+    /// WRITE-10: the record lasts as long as the stage, and a trusted body makes none. A record
+    /// kept after the rename would grow by one for every untrusted write.
+    #[test]
+    fn a_stage_record_lasts_only_as_long_as_the_stage() {
+        let staging = Staging::new();
+        let during = std::cell::Cell::new(None);
+
+        staging
+            .stream(Label::untrusted_public(), |_| {
+                during.set(Some(staging.records()))
+            })
+            .unwrap();
+        assert_eq!(during.get(), Some(1), "an untrusted body");
+        assert_eq!(staging.records(), 0, "after the rename");
+
+        staging.workspace.fail_staged_write_after(4);
+        let mut sink = bravebot_core::RecordingSink::new();
+        let mut policy = staging.policy(&mut sink);
+        policy.issue_grant("file_write", "path", "page.txt".to_string());
+        staging
+            .workspace
+            .write_endorsed(
+                &mut policy,
+                &Labelled::new("page.txt".to_string(), Label::untrusted_public()),
+                &Labelled::new("another body\n".to_string(), Label::untrusted_public()),
+            )
+            .unwrap_err();
+        assert_eq!(staging.records(), 0, "after a failed write");
+
+        staging
+            .stream(Label::trusted_public(), |_| {
+                during.set(Some(staging.records()))
+            })
+            .unwrap();
+        assert_eq!(during.get(), Some(0), "a trusted body");
+    }
+
     /// TRUST-4 for a staged write over a file with a hard link. The replacement is a new file at
     /// the name written, so the other name keeps the old bytes and the trust those bytes had. Here
     /// the old bytes are untrusted under a.txt alone, by a rule of its own, and b.txt is in a
@@ -9640,7 +9930,7 @@ mod tests {
                 None,
                 true,
                 |resolved, _proof, in_place| {
-                    put_staged(resolved, in_place, |file| {
+                    put_staged(resolved, in_place, None, |file| {
                         use std::io::Write;
                         file.write_all(b"the trusted replacement\n")
                     })
@@ -9710,7 +10000,7 @@ mod tests {
             None,
             true,
             |resolved, _proof, in_place| {
-                put_staged(resolved, in_place, |file| {
+                put_staged(resolved, in_place, None, |file| {
                     use std::io::Write;
                     file.write_all(b"the trusted replacement\n")
                 })
@@ -9774,7 +10064,7 @@ mod tests {
                 Label::trusted_public(),
                 None,
                 None,
-                |file, _| {
+                |file: &mut std::fs::File, _| {
                     use std::io::Write;
                     let body = b"PARTIAL_BODY_SENTINEL\n";
                     file.write_all(if whole { body } else { &body[..4] })?;
@@ -9841,7 +10131,7 @@ mod tests {
             Label::trusted_public(),
             None,
             None,
-            |file, _| {
+            |file: &mut std::fs::File, _| {
                 use std::io::Write;
                 file.write_all(b"the replacement\n")
             },
@@ -10020,7 +10310,7 @@ mod tests {
                 Label::trusted_public(),
                 None,
                 None,
-                |file, _| {
+                |file: &mut std::fs::File, _| {
                     use std::io::Write;
                     staged_mode = Some(file.metadata()?.permissions().mode() & 0o777);
                     file.write_all(b"after\n")
@@ -10271,7 +10561,7 @@ mod tests {
                 Label::trusted_public(),
                 None,
                 None,
-                |file, _| {
+                |file: &mut std::fs::File, _| {
                     use std::io::Write;
                     file.write_all(b"the replacement\n")
                 },
@@ -10339,7 +10629,7 @@ mod tests {
             Label::trusted_public(),
             None,
             None,
-            |file, _| {
+            |file: &mut std::fs::File, _| {
                 use std::io::Write;
                 file.write_all(b"the replacement\n")
             },

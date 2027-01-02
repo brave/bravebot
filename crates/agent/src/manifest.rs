@@ -818,7 +818,10 @@ fn run_accounted<S: Sink, C: Confirmer, R: Reporter>(
     // As a turn's are, and for the same reason (MEMORY-5): a step can write a definition's
     // memory, and one an earlier session left untrusted is read back untrusted here too.
     let workspace = &workspace.clone().keeping_memories(task.home.clone());
-    for path in crate::memory::recorded(workspace, task.home.as_deref()) {
+    for path in crate::memory::recorded(workspace, task.home.as_deref())
+        .into_iter()
+        .chain(crate::memory::left_stages(workspace, task.home.as_deref()))
+    {
         trust.distrust(&path);
     }
 

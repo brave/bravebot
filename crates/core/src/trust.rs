@@ -1351,6 +1351,22 @@ pub fn fold_case(key: &str) -> String {
         .collect()
 }
 
+/// What the name of a staged write's file begins with (WRITE-10).
+pub const STAGE_PREFIX: &str = ".bravebot-stage-";
+
+/// Whether `path` is, or lies under, a name a staged write gives its file.
+///
+/// Such a file holds a body on its way to another path, whatever that body's label, and one a
+/// crash left has no rule of its own. So it is read by name and never by the rule of the directory
+/// around it (TRUST-4). Any spelling a case-folding volume opens as the same file is one too.
+pub fn is_stage(path: impl AsRef<std::path::Path>) -> bool {
+    path.as_ref().components().any(|part| {
+        part.as_os_str()
+            .to_str()
+            .is_some_and(|name| fold_case(name).starts_with(STAGE_PREFIX))
+    })
+}
+
 /// `key` with its letter case folded out by the mapping that gives every letter exactly one letter.
 ///
 /// [`fold_case`] takes `\u{df}` to `ss`, so it joins `cla\u{df}.md` with `class.md`, which APFS opens

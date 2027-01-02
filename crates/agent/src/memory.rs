@@ -303,7 +303,10 @@ pub fn with_recorded(
     home: Option<&Path>,
 ) -> bravebot_core::trust::TrustStore {
     let mut trust = trust.clone();
-    for path in recorded(workspace, home) {
+    for path in recorded(workspace, home)
+        .into_iter()
+        .chain(left_stages(workspace, home))
+    {
         trust.distrust(&path);
     }
     trust
@@ -352,6 +355,60 @@ pub(crate) fn distrust_recorded<S: Sink>(
     for path in recorded(workspace, home) {
         policy.distrust_remembered(&path);
     }
+    for path in left_stages(workspace, home) {
+        policy.distrust_remembered(&path);
+    }
+}
+
+/// The directory inside the state directory that names the stages of untrusted bodies which are
+/// on disk, or were when a process stopped (WRITE-10).
+const STAGED: &str = "staged";
+
+fn stages(home: &Path, directory: &str) -> PathBuf {
+    home.join(STAGED)
+        .join(crate::home::key_for(Path::new(directory)))
+}
+
+/// Record the stage at the map key `path`, for the working directory whose key is `directory`,
+/// and answer the file that says so.
+///
+/// One file for each stage, so no two writers rewrite a line of each other's. Written in an
+/// incognito session too, as [`Record::keep`] is.
+pub(crate) fn record_stage(home: &Path, directory: &str, path: &str) -> std::io::Result<PathBuf> {
+    let parent = stages(home, directory);
+    crate::home::create_directory(&parent)?;
+    let name = Path::new(path)
+        .file_name()
+        .ok_or_else(|| std::io::Error::other("the stage has no name"))?;
+    let line = parent.join(name);
+    let mut file = crate::home::append_to_file(&line)?;
+    file.write_all(path.as_bytes())?;
+    file.sync_all()?;
+    Ok(line)
+}
+
+/// The recorded stages of this working directory that are still on disk.
+///
+/// A record whose file is gone distrusts nothing. Applied, it would leave every question about the
+/// directory answered as untrusted.
+pub(crate) fn left_stages(workspace: &Workspace, home: Option<&Path>) -> Vec<String> {
+    let Some(home) = home else {
+        return Vec::new();
+    };
+    let directory = stages(home, &crate::workspace::key_of(workspace.root()));
+    let Ok(entries) = std::fs::read_dir(directory) else {
+        return Vec::new();
+    };
+    entries
+        .filter_map(|entry| std::fs::read_to_string(entry.ok()?.path()).ok())
+        .filter(|path| {
+            let named = crate::workspace::on_disk(path).unwrap_or_else(|| path.clone());
+            !matches!(
+                std::fs::symlink_metadata(workspace.root().join(named)),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound
+            )
+        })
+        .collect()
 }
 
 /// Every memory the record names under the working directory.

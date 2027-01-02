@@ -537,6 +537,20 @@ and after any error following entry. Only a complete file replacement publishes 
 trust. Another writer to an active path is refused before entering its own effect; other paths
 remain available. A later complete trusted replacement can trust the path again.
 
+The new file a staged write fills before renaming it over the destination
+([WRITE-10](tools/write-file.md#WRITE-10)) has a name of its own, beginning `.bravebot-stage-`.
+Any path with a component of that name, in any case the file system folds to it, reads as untrusted
+whatever the rules over its directory say, and no vouch is offered for it. A listing and a search
+leave it out. Where the body is untrusted and there is a state directory, the stage is recorded
+there while it is still empty, incognito included, and the record is removed once the file is gone.
+A later session in that directory records a stage that a crash left as untrusted in its trust map,
+in an agent turn, a manifest run and a rewind, so a `run` line that names it is held as the table
+above says. A copy or a rename a program makes of it under another name is not followed.
+
+`verified-by: bravebot_agent::workspace::a_stage_being_written_is_not_read_as_its_directory_is`
+`verified-by: bravebot_agent::workspace::a_stage_a_crash_left_is_out_of_walks_and_distrusted_by_a_later_session`
+`verified-by: bravebot_agent::workspace::a_stage_record_lasts_only_as_long_as_the_stage`
+
 Byte capture and label lookup share a boundary with effect entry and successful publication.
 No reader can capture replacement bytes under an earlier grant. This covers context files,
 attachments, deferred references and searches as well as direct reads. A capture that only reads
