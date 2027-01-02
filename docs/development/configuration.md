@@ -15,6 +15,11 @@ directory rather than needing direnv wherever it is started. A build with nothin
 rather than producing a binary that only works in the tree it came from; to build one
 deliberately, set `BRAVEBOT_ALLOW_UNCONFIGURED_BUILD=1` and supply the variables at run time.
 
+To build with no services key at all, export `BRAVE_AI_CHAT_PREMIUM_ENDPOINT` (for example
+`https://ai-gateway-api.bsg.brave.com`) and run `bravebot auth login brave` with a premium key. A
+build or a run that names a Brave premium host needs no `SERVICES_KEY_AICHAT`,
+`BRAVE_SERVICES_KEY_ID` or `BRAVE_AI_CHAT_ENDPOINT`, and its requests go to that host on the key alone.
+
 A build that bravebot's `run` tool starts fails this way unless it sets
 `BRAVEBOT_ALLOW_UNCONFIGURED_BUILD=1`. `run` removes `SERVICES_KEY_AICHAT`, `BRAVE_SERVICES_KEY_ID` and
 `BACKTRACE_SUBMIT_URL` from the environment of every program it starts

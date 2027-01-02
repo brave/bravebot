@@ -218,6 +218,10 @@ read for it ([BACKEND-33](backends.md#BACKEND-33)). It is a base the request pat
 value that is not an `http://` or `https://` address, or that holds a query or a fragment, is not
 used, and the host compiled in stands. A port and a path are part of the base and are kept.
 
+A value naming one of Brave's hosts also stands in for the free endpoint and the signing credentials: the
+configuration loads without them, and a build that sets it is not refused for lacking them. Requests then
+go to the premium host on the key alone.
+
 The configuration holds the stored key ([PREM-14](#PREM-14)) only together with a premium host. On a
 build with none, a key that is stored is dropped rather than held, and a build with a host and no key
 stored sends every request to the free endpoint.

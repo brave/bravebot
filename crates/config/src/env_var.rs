@@ -226,7 +226,7 @@ pub const ALL: [&str; 6] = [
     CRASH_REPORT_URL,
 ];
 
-/// Names a build must have.
+/// Names a build must have, unless it names PREMIUM_ENDPOINT and serves the premium tier alone.
 ///
 /// DEFAULT_MODEL is absent because it has a default. PREMIUM_ENDPOINT is absent because the premium
 /// host is compiled in.
