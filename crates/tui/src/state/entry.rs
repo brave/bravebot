@@ -369,8 +369,8 @@ pub struct Entry {
     /// said (SESSION-17).
     pub displayed_only: bool,
     /// Whether the words came in through a voice session: what the person said as it was
-    /// transcribed, what the voice model said aloud, or a line holding the text of a voice
-    /// connection's error or of an audio device's.
+    /// transcribed, what the voice model said aloud, or a line about the voice connection that can
+    /// hold the realtime server's words.
     ///
     /// Set by the code that records it from a voice event and never from the words. The summary of
     /// a delegated task skips these entries, so a line spoken while the task ran is never handed
@@ -564,6 +564,16 @@ impl Entry {
     pub fn from_voice(mut self) -> Self {
         self.by_voice = true;
         self
+    }
+
+    /// Whether this is a reply a model of this session gave. A line a voice model spoke is not.
+    pub(crate) fn is_reply(&self) -> bool {
+        self.speaker == Speaker::Assistant && !self.by_voice
+    }
+
+    /// Whether this is a prompt that was sent to the planner. A line heard on a voice call is not.
+    pub(crate) fn is_prompt(&self) -> bool {
+        self.speaker == Speaker::User && !self.by_voice
     }
 }
 

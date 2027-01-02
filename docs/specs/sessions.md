@@ -930,7 +930,7 @@ line the person typed is written, because the person typed it. A file the person
 ([MOUSE-42](mouse.md#MOUSE-42)) is written as the call `Preview` with no name and a block headed "a
 file the person chose to preview", because the click can name a file the planner was never given,
 and the lines are not written. A line of a voice call, which is what the person said as it was
-transcribed, what the voice model said, and the error of a voice connection or of an audio device,
+transcribed, what the voice model said, and the error of a voice connection,
 is written under `## Voice` as one sentence with the number of lines and none of its words: nobody
 typed them and no model of this session wrote them. Such an error is not kept as the reason a turn
 failed either, because that reason is written here. The prompt of a task a voice model handed over

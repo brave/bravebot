@@ -2601,6 +2601,15 @@ session's own policy, whose release plan names one slot, `task_result`, so the g
 release in the trail and refuses any other slot. Where the gate refuses, the voice model is sent a
 fixed sentence the program wrote and not the reply.
 
+What the call itself puts on the screen is drawn apart from what was typed and what the planner
+answered. A line of a call, and the error and the lost-connection note of a voice connection, which can
+hold the server's words, are drawn behind the quarantine margin under a row saying whether they were
+heard on the call, said by the voice model or came from the connection. Their characters are drawn as
+they came: no markdown is read in them and no address is marked for a click. None of them is the latest
+reply to `/copy` or to a link list, and a line heard on the call is not the prompt a file edit is counted
+under or the one drawn above the view ([VIEW-44](terminal-transcript.md#VIEW-44)). Which entry is one of
+these is set where it is made and never read from its words.
+
 **Why.** A sentence a voice model wrote from audio that need not be the person's would start a turn
 that can write files and run commands with nobody asked, and the planner's whole reply, which may
 hold a file's text or a web page, would go to a hosted model unbounded and unrecorded. A key from
@@ -2608,6 +2617,9 @@ the person is the only thing that can say the audio was theirs, and a count and 
 the reply exists bound what leaves without the program reading the reply.
 
 `verified-by: bravebot_voice::openai::text_from_the_server_is_cut_to_a_bound_in_characters`
+`verified-by: bravebot_tui::app::voice::a_voice_line_is_drawn_apart_and_is_no_reply`
+`verified-by: bravebot_tui::render::transcript::a_line_heard_on_a_voice_call_is_not_pinned_as_the_prompt`
+`verified-by: bravebot_tui::files_mode::a_line_heard_on_a_voice_call_is_not_counted_as_a_prompt`
 `verified-by: bravebot_voice::session::a_call_past_the_most_open_at_once_is_not_taken`
 `verified-by: bravebot_tui::confirm::voice::the_question_shows_the_task_behind_the_margin`
 `verified-by: bravebot_tui::confirm::voice::only_a_y_runs_the_task_and_every_other_answer_declines`

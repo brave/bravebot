@@ -2875,7 +2875,7 @@ impl Session {
         let entries = &self.transcript[self.turn_start.transcript_len.min(self.transcript.len())..];
         let prompt = entries
             .first()
-            .filter(|e| e.speaker == Speaker::User)
+            .filter(|e| e.is_prompt())
             .map(|e| e.text.clone());
         let outcome = self.finished.map(|finished| {
             // The transcript's failure entry, which names the model, replaces this reason below.
@@ -3171,7 +3171,7 @@ impl Session {
         self.transcript
             .iter()
             .rev()
-            .filter(|entry| entry.speaker == Speaker::Assistant)
+            .filter(|entry| entry.is_reply())
             .map(|entry| entry.text.as_str())
             .filter(|text| !text.trim().is_empty())
     }
@@ -3577,7 +3577,7 @@ impl Session {
         self.transcript
             .iter()
             .rev()
-            .find(|entry| entry.speaker == Speaker::Failure)
+            .find(|entry| entry.speaker == Speaker::Failure && !entry.by_voice)
             .map(|entry| entry.text.as_str())
     }
 

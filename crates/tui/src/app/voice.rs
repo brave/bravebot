@@ -739,17 +739,17 @@ fn apply_voice_events(
             VoiceEvent::CancelTask { call_id } => {
                 session.voice_cancel_asked(call_id);
             }
-            // These three hold text the voice connection or the audio device supplied, so each
-            // is marked as voice's.
+            // The first and the last of these can hold the realtime server's words, so each is
+            // marked as voice's. An audio device's error is this machine's own.
             VoiceEvent::Error(message) => {
                 session
                     .transcript
                     .push(Entry::failure(t!(voice_error, error = message)).from_voice());
             }
             VoiceEvent::AudioUnavailable(message) => {
-                session.transcript.push(
-                    Entry::failure(t!(voice_audio_unavailable, error = message)).from_voice(),
-                );
+                session
+                    .transcript
+                    .push(Entry::failure(t!(voice_audio_unavailable, error = message)));
             }
             VoiceEvent::Reconnecting {
                 attempt,
@@ -3190,6 +3190,60 @@ mod tests {
         );
     }
 
+    /// CMD-36: a line of a call is drawn behind the quarantine margin under the event it came from,
+    /// with its characters as they came, and is the latest reply to neither `/copy` nor
+    /// the link list.
+    #[test]
+    fn a_voice_line_is_drawn_apart_and_is_no_reply() {
+        let mut session = test_session();
+        session.transcript.push(Entry::user("typed prompt"));
+        session.transcript.push(Entry::assistant(
+            "typed reply https://typed.example/a".to_string(),
+            Vec::new(),
+        ));
+        session.record_voice_user("HEARD words");
+        session.record_voice_assistant("**SPOKEN** https://spoken.example/b");
+        apply_voice_events(
+            &mut session,
+            vec![VoiceEvent::Error("SERVER words".to_string())],
+            &mut false,
+        );
+
+        let mut terminal = Terminal::new(TestBackend::new(100, 40)).unwrap();
+        terminal
+            .draw(|frame| {
+                crate::render::draw(frame, &session);
+            })
+            .unwrap();
+        let drawn = buffer_text(&terminal);
+        let bar = crate::render::QUARANTINE_BAR;
+        for row in [
+            "HEARD words",
+            "**SPOKEN** https://spoken.example/b",
+            "Voice error: SERVER words",
+        ] {
+            let line = drawn
+                .lines()
+                .find(|line| line.contains(row))
+                .unwrap_or_else(|| panic!("{row} in {drawn}"));
+            assert!(line.trim_start().starts_with(bar), "{line}");
+        }
+        for heading in [t!(voice_heard), t!(voice_said), t!(voice_connection_said)] {
+            let heading = heading.to_string();
+            assert!(drawn.contains(heading.as_str()), "{heading} in {drawn}");
+        }
+        assert!(!drawn.contains("> HEARD"), "{drawn}");
+
+        let replies: Vec<&str> = session.replies_newest_first().collect();
+        assert_eq!(replies, ["typed reply https://typed.example/a"]);
+        let links: Vec<String> = crate::render::links_of_the_latest_reply(&session)
+            .iter()
+            .map(|found| format!("{found:?}"))
+            .collect();
+        assert_eq!(links.len(), 1, "{links:?}");
+        assert!(links[0].contains("typed.example"), "{links:?}");
+    }
+
     /// SESSION-17: the words of a voice connection's error are in no export, and a turn that fails
     /// after one records its own reason and not that error.
     #[test]
@@ -3199,10 +3253,7 @@ mod tests {
         session.submit().expect("a turn began");
         apply_voice_events(
             &mut session,
-            vec![
-                VoiceEvent::Error("SERVER words".to_string()),
-                VoiceEvent::AudioUnavailable("DEVICE words".to_string()),
-            ],
+            vec![VoiceEvent::Error("SERVER words".to_string())],
             &mut false,
         );
         session.fail(
@@ -3211,6 +3262,12 @@ mod tests {
                 bravebot_agent::Category::Internal,
             )),
         );
+        apply_voice_events(
+            &mut session,
+            vec![VoiceEvent::Error("SERVER later".to_string())],
+            &mut false,
+        );
+        assert_eq!(session.failure_said(), Some("the model refused"));
         session.record_turn(0, &bravebot_agent::Conversation::new());
 
         let reason = session
@@ -3227,7 +3284,6 @@ mod tests {
         );
         let markdown = crate::render::as_markdown(&session, "t");
         assert!(!markdown.contains("SERVER"), "{markdown}");
-        assert!(!markdown.contains("DEVICE"), "{markdown}");
         assert!(markdown.contains("the model refused"), "{markdown}");
     }
 }

@@ -1709,6 +1709,10 @@ lines. A line of a voice call (the words you spoke as they were transcribed, wha
 said, or a voice connection's error) is written under `## Voice` as one sentence with the number of
 lines. The lines you typed are written as you typed them.
 
+On the screen, the lines of a voice call sit behind the margin that marks untrusted content, under a
+row saying whether they were heard, said by the voice model or came from the connection. `/copy` and
+`/open` pass over them.
+
 ## `/copy [n | block [n] | text [n]]`
 
 Puts the latest reply on the clipboard, and `/copy 2` the one before it. What is copied is the

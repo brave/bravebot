@@ -1100,7 +1100,7 @@ impl Session {
     pub fn reply_to_copy(&self, index: usize) -> Option<String> {
         self.transcript
             .get(index)
-            .filter(|entry| entry.speaker == Speaker::Assistant && !entry.text.trim().is_empty())
+            .filter(|entry| entry.is_reply() && !entry.text.trim().is_empty())
             .map(|entry| entry.text.clone())
     }
 
@@ -1120,7 +1120,7 @@ impl Session {
         let entry = self
             .transcript
             .get(index)
-            .filter(|entry| entry.speaker == Speaker::Assistant)?;
+            .filter(|entry| entry.is_reply())?;
         let Some(number) = block else {
             return Some(entry.text.clone());
         };
