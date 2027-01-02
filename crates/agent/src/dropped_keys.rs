@@ -114,6 +114,39 @@ pub fn repeated_keys(settings: &Settings, managed: &Managed, spelling: Spelling)
         .collect()
 }
 
+/// The sentences for the unread and repeated `permissions` keys of `settings` that `said` does not
+/// hold, for a session that reads its permission keys from another directory than the one its other
+/// settings come from (TRUST-13). A layer both read is in `said`, so it is not named twice.
+#[must_use]
+pub fn permission_keys_beyond(
+    settings: &Settings,
+    said: &Settings,
+    spelling: Spelling,
+) -> Vec<String> {
+    let permission = |key: &str| key == "permissions" || key.starts_with("permissions.");
+    // By the file a path reaches: the two loads can spell one file differently.
+    let file = |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let unread: Vec<_> = said.unread_keys().map(|(p, k)| (file(p), k)).collect();
+    let repeated: Vec<_> = said.repeated_keys().map(|(p, k)| (file(p), k)).collect();
+    settings
+        .unread_keys()
+        .filter(|&(path, key)| permission(key) && !unread.contains(&(file(path), key)))
+        .map(|(path, key)| unread_key(path, key, spelling))
+        .chain(
+            settings
+                .repeated_keys()
+                .filter(|&(path, key)| permission(key) && !repeated.contains(&(file(path), key)))
+                .map(|(path, key)| {
+                    t!(
+                        doctor_settings_repeated_key,
+                        key = spelling.key(key),
+                        path = spelling.path(path)
+                    )
+                }),
+        )
+        .collect()
+}
+
 /// The sentence for a managed `retrieval` value that is not a block holding a boolean `enabled`,
 /// which pins nothing, or `None` where the file holds none (RETRIEVE-23).
 #[must_use]
@@ -183,6 +216,60 @@ mod tests {
 
     fn settings_in(path: &Path) -> Settings {
         Settings::layered(None, None, Some(path))
+    }
+
+    /// The directory a session works in adds the `permissions` keys its file got wrong, and only
+    /// those the launch load has not said, however that load spelled the file. Each row rejects a
+    /// fault: a shared file said twice, and the rest of the directory's file reported as applied.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[test]
+    fn only_the_unsaid_permission_keys_of_another_directory_are_added() {
+        let scratch = Scratch::new("beyond");
+        std::fs::create_dir_all(scratch.0.join("work/.bravebot")).expect("a directory");
+        scratch.file(
+            "work/.bravebot/settings.json",
+            r#"{"permissions": {"dney": [], "deny": [], "deny": []}, "statusLine": "x"}"#,
+        );
+        let shared = scratch.file(
+            "shared.json",
+            r#"{"permissions": {"alow": [], "ask": [], "ask": []}}"#,
+        );
+        let settings = Settings::layered(None, Some(&scratch.0.join("work")), Some(&shared));
+        let said = settings_in(&scratch.0.join("work/../shared.json"));
+
+        let beyond = permission_keys_beyond(&settings, &said, Spelling::Drawn);
+
+        assert_eq!(beyond.len(), 2, "{beyond:?}");
+        assert!(beyond[0].starts_with("permissions.dney in "), "{beyond:?}");
+        assert!(beyond[1].contains("permissions.deny"), "{beyond:?}");
+    }
+
+    /// Two files whose paths differ only where a name is not UTF-8 are two files, so what one said
+    /// does not stand for the other. A comparison of the rendered paths drops both sentences.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_file_is_not_said_by_its_lossy_lookalike() -> std::io::Result<()> {
+        use std::os::unix::ffi::OsStrExt;
+        let scratch = Scratch::new("lookalike");
+        let load = |name: &[u8]| -> std::io::Result<Settings> {
+            let dir = scratch.0.join(std::ffi::OsStr::from_bytes(name));
+            std::fs::create_dir_all(&dir)?;
+            let file = dir.join("settings.json");
+            std::fs::write(
+                &file,
+                r#"{"permissions": {"dney": [], "deny": [], "deny": []}}"#,
+            )?;
+            Ok(settings_in(&file))
+        };
+        let settings = load(b"w-\xff")?;
+        let said = load("w-\u{FFFD}".as_bytes())?;
+
+        let beyond = permission_keys_beyond(&settings, &said, Spelling::Drawn);
+
+        assert_eq!(beyond.len(), 2, "{beyond:?}");
+        assert!(beyond[0].starts_with("permissions.dney in "), "{beyond:?}");
+        assert!(beyond[1].contains("permissions.deny"), "{beyond:?}");
+        Ok(())
     }
 
     /// A key nothing reads is named by its path in the block and the file that wrote it, and what

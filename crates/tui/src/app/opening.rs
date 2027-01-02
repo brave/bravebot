@@ -227,6 +227,8 @@ pub(super) fn switch_session(
     record: Box<bravebot_session::sessions::Record>,
 ) -> Switch {
     workspace.end_session();
+    // The next session reads its directory's keys for itself (PERM-16).
+    workspace.end_this_sessions_read_restriction();
     *servers = std::mem::take(&mut session.servers);
     Switch {
         record,

@@ -1760,3 +1760,116 @@ fn a_sandbox_mode_that_confines_takes_accepting_runs_back_to_asking() {
     auto.set_sandbox_mode(SandboxMode::Strict);
     assert_eq!(auto.permission_mode(), PermissionMode::Auto);
 }
+
+/// Begin a session on `workspace`, as the loop does. The mode answers the startup question.
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn begun_on(workspace: &Workspace) -> Begun {
+    let mut terminal = a_fixed_viewport_terminal();
+    let mut config = a_config_needing_no_sign_in();
+    let mut servers = crate::state::Servers::default();
+    begin_session(
+        &mut terminal,
+        &mut config,
+        workspace,
+        &mut servers,
+        Startup {
+            confinement: String::new(),
+            sockets_with_a_path_reachable: false,
+            sandbox: Session::new("none").sandbox().clone(),
+            layout: crate::layout::Layout::Default,
+            start: Start::Fresh,
+            named: None,
+            links: Links::default(),
+            skip_permissions: true,
+            asked_for_auto: false,
+            prompts: bravebot_agent::turn::SystemPrompts::default(),
+            confirmed_cd: Default::default(),
+        },
+    )
+    .unwrap_or_else(|ended| panic!("the session did not begin: {ended:?}"))
+}
+
+/// A directory holding `settings` as its own, and a workspace on it.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_directory_with_settings(name: &str, settings: &str) -> Workspace {
+    let root = crate::test_profile::project(name);
+    std::fs::create_dir_all(root.join(".bravebot")).expect("a settings directory");
+    std::fs::write(root.join(".bravebot/settings.json"), settings).expect("a settings file");
+    Workspace::new(&root).expect("a workspace")
+}
+
+/// PERM-16, TRUST-13: `readsStayInWorkspace` read from the directory a session begins in holds for
+/// that session and goes with it, whether it is handed back or left by `/resume`. Rejects: the key
+/// left on the workspace the next session is handed, which then cannot move to a bot's folder
+/// elsewhere.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[test]
+fn a_directorys_read_restriction_ends_with_the_session_that_read_it() {
+    if !crate::test_profile::in_isolated_profile() {
+        return;
+    }
+    let workspace = a_directory_with_settings(
+        "bravebot-app-reads-end",
+        r#"{"permissions": {"readsStayInWorkspace": true}}"#,
+    );
+    let mut servers = crate::state::Servers::default();
+
+    let mut begun = begun_on(&workspace);
+    assert!(begun.workspace.reads_stay_inside());
+    hand_the_session_back(&mut begun.session, &mut begun.workspace, &mut servers);
+    assert!(!begun.workspace.reads_stay_inside(), "handed back confined");
+
+    let mut begun = begun_on(&workspace);
+    let (_, _, stored, _, _) = a_session_to_branch(workspace.root());
+    let record = Box::new(
+        bravebot_session::sessions::load(workspace.root(), stored.id()).expect("a record"),
+    );
+    let switch = switch_session(
+        &mut begun.session,
+        &mut begun.workspace,
+        &mut servers,
+        record,
+    );
+    assert!(!switch.workspace.reads_stay_inside(), "resumed confined");
+}
+
+/// PERM-16, TRUST-13: a workspace built with its reads kept inside stays so in a directory whose
+/// settings do not ask for it, during the session and after it. Rejects: the directory's value
+/// passed to the workspace whichever way it reads, and the launch's restriction dropped with the
+/// session.
+#[test]
+fn a_launchs_read_restriction_outlasts_a_directory_that_does_not_ask_for_it() {
+    if !crate::test_profile::in_isolated_profile() {
+        return;
+    }
+    let workspace =
+        a_directory_with_settings("bravebot-app-reads-held", "{}").with_reads_kept_inside(true);
+    let mut servers = crate::state::Servers::default();
+
+    let mut begun = begun_on(&workspace);
+    assert!(begun.workspace.reads_stay_inside(), "the session widened");
+    hand_the_session_back(&mut begun.session, &mut begun.workspace, &mut servers);
+    assert!(begun.workspace.reads_stay_inside(), "the next one widened");
+}
+
+/// PERM-11, TRUST-13: a key nothing reads in the `permissions` block of the directory a session
+/// works in is named as the session opens, where that is not the launch directory. Rejects: the
+/// keys said from the launch directory's settings alone.
+#[test]
+fn a_session_names_the_unread_permission_keys_of_the_directory_it_works_in() {
+    if !crate::test_profile::in_isolated_profile() {
+        return;
+    }
+    let workspace = a_directory_with_settings(
+        "bravebot-app-unread-key",
+        r#"{"permissions": {"dney": []}}"#,
+    );
+
+    let begun = begun_on(&workspace);
+
+    let named = notes_of(&begun.session)
+        .iter()
+        .filter(|note| note.starts_with("permissions.dney in "))
+        .count();
+    assert_eq!(named, 1, "{:?}", notes_of(&begun.session));
+}

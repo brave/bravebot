@@ -280,7 +280,7 @@ impl Workspace {
     /// opened at: one already open when the restriction was read, which a resume reopening its own
     /// record is, would otherwise stay reachable for the rest of the session.
     pub(super) fn is_opened(&self, resolved: &Path) -> bool {
-        let added = !self.reads_stay_inside
+        let added = !self.reads_stay_inside()
             && self
                 .added_directories()
                 .iter()
@@ -820,7 +820,7 @@ impl Workspace {
             Ok(resolved) => return Ok(resolved),
             Err(refused) => refused,
         };
-        if self.reads_stay_inside || skills.is_empty() {
+        if self.reads_stay_inside() || skills.is_empty() {
             return Err(refused);
         }
         let Ok(expanded) = expand_home(relative, self.home.as_deref()) else {
@@ -918,7 +918,7 @@ impl Workspace {
         if resolved.starts_with(&self.root) {
             return Remedy::Inside;
         }
-        if self.reads_stay_inside {
+        if self.reads_stay_inside() {
             return Remedy::Kept;
         }
         let itself = resolved.is_dir();

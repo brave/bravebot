@@ -433,6 +433,10 @@ pub struct Workspace {
     /// standing refusal to override, and a session whose own directory went unreachable would fail
     /// every read and write in it (TRUST-16).
     reads_stay_inside: bool,
+    /// The same restriction, asked for by the settings of the directory a session began in and
+    /// dropped with that session (TRUST-13). Held apart, so dropping it leaves the one the
+    /// workspace was built with.
+    reads_stay_inside_this_session: bool,
     /// The device and inode of a directory, which is how two open directories are found to be one
     /// tree under two names (TRUST-2, TRUST-9). The file system's answer unless a test supplies one,
     /// so the rule is driven on a host that has no second path to a tree, such as one that has no
@@ -691,6 +695,7 @@ impl Workspace {
             search_time: MAX_SEARCH_TIME,
             search_floor: MIN_SEARCH_READS,
             reads_stay_inside: false,
+            reads_stay_inside_this_session: false,
             #[cfg(unix)]
             identity: directory_identity,
             windows_names: cfg!(windows),
@@ -898,6 +903,19 @@ impl Workspace {
         self
     }
 
+    /// Hold the file tools to the primary root until
+    /// [`Workspace::end_this_sessions_read_restriction`], for a restriction the settings of the
+    /// directory a session began in ask for (TRUST-13, PERM-16).
+    pub fn keep_reads_inside_for_this_session(&mut self) {
+        self.reads_stay_inside_this_session = true;
+    }
+
+    /// Drop what [`Workspace::keep_reads_inside_for_this_session`] added, for a caller handing the
+    /// workspace to another session. What [`Workspace::with_reads_kept_inside`] set stays.
+    pub fn end_this_sessions_read_restriction(&mut self) {
+        self.reads_stay_inside_this_session = false;
+    }
+
     /// Decide which directories are the same one by `identity` in place of the file system's
     /// answer, and by the file system's again for `None`. For a test of the rule where the host has
     /// no second path to a tree (TRUST-2), and to open one that has, since the refusal of a second
@@ -963,7 +981,7 @@ impl Workspace {
     /// For a caller that has to say why a directory was refused before it asks the workspace, and
     /// for `/status`, which says what a session may reach.
     pub fn reads_stay_inside(&self) -> bool {
-        self.reads_stay_inside
+        self.reads_stay_inside || self.reads_stay_inside_this_session
     }
 
     /// The caps a search here runs under: how many files it may walk, and how long it may spend
