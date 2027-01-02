@@ -9787,7 +9787,8 @@ mod tests {
             .path();
         let whole = std::fs::read(&record).unwrap();
 
-        for cut in [&b""[..], b"\"\"", &whole[..whole.len() / 2]] {
+        let other = serde_json::to_vec(staging.workspace.root()).unwrap();
+        for cut in [&b""[..], b"\"\"", &whole[..whole.len() / 2], &other] {
             std::fs::write(&record, cut).unwrap();
             assert_eq!(
                 staging.later_session().integrity_beneath(""),
