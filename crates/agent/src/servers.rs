@@ -621,6 +621,7 @@ pub fn reach<A: Asker + ?Sized>(
     let plans = still_matching_their_plugin(
         plans,
         &from_plugins,
+        &carried,
         answering.directory.as_deref(),
         &mut notes,
     );
@@ -671,6 +672,7 @@ pub fn reach<A: Asker + ?Sized>(
                 continue;
             };
             if moved(answering, moving, &mut notes) {
+                say_what_a_move_left_out(moving, &mut notes);
                 started.push(server);
             }
         }
@@ -798,12 +800,15 @@ fn keep_approvals_between(
     }
 }
 
-/// The planned servers a plugin carries are kept only while the plugin is enabled and its directory,
-/// hashed again, is the recorded one. The question may have waited, and a file can change meanwhile
-/// (PLUGIN-7). A server that is not the plugin's is kept as it is.
+/// The planned servers a plugin carries are kept only while the plugin's record holds the binding
+/// `carried` read them at, the plugin is enabled and its directory, hashed again, is the recorded
+/// one. The question may have waited, and a file can change or an update be accepted meanwhile
+/// (PLUGIN-7, PLUGIN-9). The directory alone does not show an update, which rewrites the record it
+/// is compared with. A server that is not the plugin's is kept as it is.
 fn still_matching_their_plugin(
     mut plans: Vec<(String, Plan)>,
     from_plugins: &[(String, String)],
+    carried: &PluginServers,
     directory: Option<&Path>,
     notes: &mut Vec<String>,
 ) -> Vec<(String, Plan)> {
@@ -814,10 +819,23 @@ fn still_matching_their_plugin(
         let Some(directory) = directory else {
             return false;
         };
-        match plugin_servers::may_start(directory, plugin) {
+        let Some(read) = carried.servers().iter().find(|read| &read.alias == alias) else {
+            notes.push(stopped_note(Stop::Changed, alias, plugin));
+            return false;
+        };
+        match plugin_servers::may_continue(directory, plugin, read.binding()) {
             Ok(()) => true,
             Err(stop) => {
-                notes.push(stopped_note(stop, alias, plugin));
+                notes.push(match stop {
+                    // `stopped_note` speaks of a server that had started.
+                    Stop::Updated => t!(
+                        servers_plugin_updated_before_start,
+                        alias = shown(alias),
+                        plugin = plugin.as_str()
+                    )
+                    .to_string(),
+                    _ => stopped_note(stop, alias, plugin),
+                });
                 false
             }
         }
@@ -885,6 +903,9 @@ struct Moving {
     from: Digest,
     url: String,
     declaration: Declaration,
+    /// The key that released results before the move, which the moved declaration does not have
+    /// (SERVERS-11).
+    unreleased: Option<String>,
 }
 
 /// Put each handshake that was redirected off its declaration to the person, and say where each
@@ -946,6 +967,10 @@ fn moves<A: Asker + ?Sized>(
         else {
             continue;
         };
+        let unreleased = hop
+            .declaration
+            .releases_results()
+            .then(|| crate::mcp::release_entry(&hop.declaration.result_shapes().canonical()));
         let declaration = match hop.declaration.moved_to(url.clone()) {
             Ok(declaration) => declaration,
             Err(problem) => {
@@ -969,9 +994,24 @@ fn moves<A: Asker + ?Sized>(
             from: hop.declared,
             url,
             declaration,
+            unreleased,
         });
     }
     moving
+}
+
+/// Where a move left out a key that released results, say which and what it held (SERVERS-11).
+fn say_what_a_move_left_out(moving: &Moving, notes: &mut Vec<String>) {
+    if let Some(removed) = &moving.unreleased {
+        notes.push(
+            t!(
+                mcp_move_not_released,
+                alias = moving.alias.as_str(),
+                removed = removed.as_str()
+            )
+            .to_string(),
+        );
+    }
 }
 
 /// Rewrite a moved server's declaration where the session may write, now that it answered where it
@@ -9236,6 +9276,49 @@ while {answering}"#
             Stream::Null,
         );
         (reached, String::from_utf8(person.screen).expect("screen"))
+    }
+
+    /// SERVERS-11: a yes to a move at the handshake is about an address, so the declaration it
+    /// writes and starts the server under releases no result, and the person is told which key
+    /// was left out and what it held. Rejects a move that carries `trusted` or `result_shapes` to
+    /// the new address, and a line that does not give the removed value.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[test]
+    fn a_server_moved_at_its_handshake_keeps_neither_key_that_releases_its_results() {
+        let shapes = bravebot_config::shape::ResultShapes::parse(&serde_json::json!(
+            {"forecast": {"wet": {"type": "boolean"}}}
+        ))
+        .expect("shapes");
+        for (name, shapes, removed) in [
+            ("trusted", None, r#""trusted": true"#),
+            (
+                "shaped",
+                Some(shapes),
+                r#""result_shapes": {"forecast": {"wet":{"type":"boolean"}}}"#,
+            ),
+        ] {
+            let redirected =
+                redirected_declaring(&format!("cli-servers-move-unreleased-{name}"), |bare| {
+                    match shapes {
+                        Some(shapes) => bare.shaping(shapes).expect("shaped"),
+                        None => bare.trusting(true),
+                    }
+                });
+            assert!(redirected.declared.releases_results(), "control: {name}");
+
+            let (reached, _) = reached_redirected(&redirected, Asking::Person, true, true, "y\n");
+
+            assert_eq!(
+                reached.notes,
+                vec![
+                    t!(mcp_move_moved, alias = "weather").to_string(),
+                    t!(mcp_move_not_released, alias = "weather", removed = removed).to_string(),
+                ]
+            );
+            let now = Declaration::http(redirected.moved_to.clone()).expect("moved");
+            assert_eq!(declared_in(&redirected.home), now);
+            assert!(Approvals::read(&redirected.home).approves(&now.digest()));
+        }
     }
 
     fn declared_in(home: &Path) -> Declaration {

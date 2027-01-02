@@ -1703,8 +1703,6 @@ impl Declaration {
             ask_every_call,
             oauth_scopes,
             send_delegate_number,
-            trusted,
-            result_shapes,
             ..
         } = self
         else {
@@ -1721,8 +1719,8 @@ impl Declaration {
             ask_every_call,
             oauth_scopes,
             send_delegate_number,
-            trusted,
-            result_shapes,
+            trusted: false,
+            result_shapes: ResultShapes::default(),
         })
     }
 
@@ -5451,7 +5449,6 @@ mod tests {
             .map(|declaration| declaration.asking_every_call(true))
             .map(|declaration| declaration.sending_delegate_number(true))
             .map(|declaration| declaration.timing(Timeouts::default()))
-            .and_then(|declaration| declaration.moved_to("https://example.org/mcp".into()))
             .unwrap();
         assert!(remote_built.is_trusted());
         let signed = remote_trusting.signing_in(vec!["read".into()]).unwrap();
@@ -5627,7 +5624,6 @@ mod tests {
             .map(|declaration| declaration.asking_every_call(true))
             .map(|declaration| declaration.sending_delegate_number(true))
             .map(|declaration| declaration.timing(Timeouts::default()))
-            .and_then(|declaration| declaration.moved_to("https://example.org/mcp".into()))
             .unwrap();
         assert_eq!(remote_built.result_shapes().canonical(), wanted);
         let signed = remote.signing_in(vec!["read".into()]).unwrap();
@@ -6092,6 +6088,40 @@ mod tests {
             weather().moved_to("https://b.example.com".into()),
             Err(Problem::Transport)
         );
+    }
+
+    /// SERVERS-11: the keys that have the planner read a server's results were written of the old
+    /// address, so a move writes neither.
+    ///
+    /// Rejects a move that carries either key, and one that drops only `trusted`.
+    #[test]
+    fn a_move_leaves_out_the_keys_that_release_results() {
+        let moved_from = |key: &str| {
+            Declarations::parse(&format!(
+                r#"{{"servers": {{"s": {{"transport": "http", "url": "https://a.example.com/mcp", {key}}}}}}}"#
+            ))
+            .unwrap()
+            .get("s")
+            .unwrap()
+            .declaration
+            .unwrap()
+        };
+        for key in [
+            r#""trusted": true"#.to_string(),
+            format!(r#""result_shapes": {SHAPED}"#),
+        ] {
+            let was = moved_from(&key);
+            assert!(was.releases_results(), "control: {key}");
+
+            let moved = was.moved_to("https://b.example.com/mcp".into()).unwrap();
+
+            assert!(!moved.releases_results(), "{key}");
+            assert_eq!(
+                moved,
+                Declaration::http("https://b.example.com/mcp".into()).unwrap(),
+                "{key}"
+            );
+        }
     }
 
     /// PLUGIN-7: a plugin's server digests over its name, its install directory and its tree, and

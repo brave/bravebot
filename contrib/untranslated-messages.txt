@@ -453,6 +453,7 @@ fr:mcp-image-refused
 fr:mcp-image-unpinned
 fr:mcp-list-plugin-unusable
 fr:mcp-list-plugins
+fr:mcp-move-not-released
 fr:mcp-oauth-scope-needs-a-scope
 fr:mcp-openshell
 fr:mcp-openshell-needs-an-image
@@ -775,6 +776,7 @@ fr:servers-plugin-shadowed
 fr:servers-plugin-stopped-changed
 fr:servers-plugin-stopped-updated
 fr:servers-plugin-updated
+fr:servers-plugin-updated-before-start
 fr:servers-program-not-text
 fr:session-advisor-unconfigured
 fr:session-image-model-set-but-masked

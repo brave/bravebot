@@ -1793,6 +1793,10 @@ impl Session {
     /// person says it is where the server now is: only then is it read as a url, held to the
     /// managed layer, and reached. The handshake there comes before the declaration is rewritten,
     /// so a destination that does not answer is not written down.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "each step of a move can end it, and they are read in order"
+    )]
     fn moved<S: Sink, C: Confirmer, R: Reporter>(
         &self,
         policy: &mut Policy<'_, S>,
@@ -1908,8 +1912,27 @@ impl Session {
         }
         *held(&server.connection) = Connection::Http(moved);
         *held(&server.declaration) = digest;
+        // Only for the move that ends the release, not a later one of the same server.
+        if server.released_under == Some(from) {
+            let removed = release_entry(&server.shapes);
+            reporter.notice(t!(mcp_move_not_released, alias = alias, removed = removed));
+        }
         true
     }
+}
+
+/// The key a move leaves out, as `mcp.json` writes it, so the person can copy it back
+/// (SERVERS-11). `shapes` is empty where the declaration was `trusted`. The tool words and shapes
+/// are the person's own, which the parser holds to printable ASCII.
+pub(crate) fn release_entry(shapes: &BTreeMap<String, String>) -> String {
+    if shapes.is_empty() {
+        return r#""trusted": true"#.to_string();
+    }
+    let tools: Vec<String> = shapes
+        .iter()
+        .map(|(tool, shape)| format!("\"{tool}\": {shape}"))
+        .collect();
+    format!("\"result_shapes\": {{{}}}", tools.join(", "))
 }
 
 /// Why a url a person approved a server moving to cannot be declared. [`Declaration::http`] refuses

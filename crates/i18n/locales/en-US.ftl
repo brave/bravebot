@@ -2492,6 +2492,10 @@ servers-plugin-updated =
     /mcp disable { $alias } and then /mcp reconnect { $alias } ask about it in this session, and the
     desktop asks at its next turn. If the update removed { $alias }, nothing asks about it again.
     Where there is no /mcp command, start a new session
+servers-plugin-updated-before-start =
+    { $alias } was not started: the plugin { $plugin } was updated or installed again after this
+    server was read. You have not been asked about it as it is now. If the plugin still carries
+    { $alias }, /mcp reconnect { $alias } asks. Where there is no /mcp command, start a new session
 servers-plugin-stopped-updated =
     A server of the plugin { $plugin } was stopped: the plugin was updated after the server was
     started. For a server the plugin still carries, you have not been asked yet: in the terminal
@@ -3058,6 +3062,9 @@ mcp-move-not-recorded =
     recorded: { $error }
 mcp-move-no-handshake = { $alias } did not complete its handshake where its reply pointed: { $reason }
 mcp-move-again = { $alias } was redirected again, off where it was just moved, so that was refused
+mcp-move-not-released =
+    what { $alias } answers is no longer read as before: a move leaves out { $removed }. To have
+    it read that way at this address, write that into its entry in mcp.json
 
 ## An MCP server's prompt a person ran by typing its name
 
