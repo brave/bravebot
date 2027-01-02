@@ -257,6 +257,9 @@ fn initialize_with(editor: &mut Editor, capabilities: Value) -> Value {
 /// run.
 #[test]
 fn a_client_that_runs_terminals_is_offered_a_terminal_method_for_each_way() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
     let mut editor = offering(&Way::ALL);
     let result = initialize_with(&mut editor, json!({"auth": {"terminal": true}}));
     let methods = result["authMethods"].as_array().unwrap();
@@ -274,6 +277,9 @@ fn a_client_that_runs_terminals_is_offered_a_terminal_method_for_each_way() {
 /// to show, or the id drawn as its name.
 #[test]
 fn every_method_has_a_name_and_a_description_from_the_catalog() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
     for capabilities in [json!({"auth": {"terminal": true}}), json!({})] {
         let mut editor = offering(&Way::ALL);
         let result = initialize_with(&mut editor, capabilities);
@@ -353,6 +359,9 @@ fn the_method_ids_are_the_closed_list_whatever_the_settings_name() {
 /// run them, or methods that do not say what to type.
 #[test]
 fn a_client_that_runs_no_terminal_is_offered_methods_that_name_the_command_to_type() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
     for capabilities in [
         json!({}),
         json!({"auth": {}}),
@@ -381,6 +390,9 @@ fn a_client_that_runs_no_terminal_is_offered_methods_that_name_the_command_to_ty
 /// advertised that the launcher's own command cannot run.
 #[test]
 fn a_launcher_that_runs_no_sign_in_offers_no_method() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
     for capabilities in [json!({"auth": {"terminal": true}}), json!({})] {
         let mut editor = offering(&[]);
         let result = initialize_with(&mut editor, capabilities);
@@ -394,6 +406,9 @@ fn a_launcher_that_runs_no_sign_in_offers_no_method() {
 /// regression it rejects: every way offered whatever the launcher passed.
 #[test]
 fn only_the_ways_the_launcher_passed_are_offered() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
     let mut editor = offering(&[Way::Xai, Way::Brave]);
     let result = initialize_with(&mut editor, json!({"auth": {"terminal": true}}));
     let ids: Vec<_> = result["authMethods"]
@@ -410,6 +425,9 @@ fn only_the_ways_the_launcher_passed_are_offered() {
 /// regression it rejects: every `authenticate` answered with a success whatever the id.
 #[test]
 fn authenticate_refuses_an_id_the_agent_did_not_advertise() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
     let mut editor = offering(&[Way::Brave]);
     initialize_with(&mut editor, json!({"auth": {"terminal": true}}));
     for params in [
@@ -478,8 +496,786 @@ fn authenticate_succeeds_only_for_a_way_that_is_signed_in() {
     assert!(!response.to_string().contains(KEY), "{response}");
 }
 
+/// An adapter that reads the sign-ins every few milliseconds, as a launcher's does every few
+/// seconds.
+fn watching(settings: Option<PathBuf>) -> Editor {
+    let (sent, written) = mpsc::channel();
+    Editor {
+        acp: Acp::new(
+            Box::new(move |message| drop(sent.send(message))),
+            Box::new(|| {}),
+            settings,
+        )
+        .checking_sign_ins_every(Duration::from_millis(20), Duration::from_secs(3600))
+        .offering_sign_in(&Way::ALL),
+        written,
+        seen: Vec::new(),
+        cursor: 0,
+        next: 0,
+    }
+}
+
+fn status(editor: &mut Editor) -> Value {
+    let id = editor.request("auth/status", json!({}));
+    let response = editor.response(id);
+    assert!(response.get("error").is_none(), "{response}");
+    response["result"].clone()
+}
+
+impl Editor {
+    /// Every `auth/status_update` written until `quiet` has passed.
+    fn updates_for(&mut self, quiet: Duration) -> Vec<Value> {
+        let until = Instant::now() + quiet;
+        while let Some(left) = until.checked_duration_since(Instant::now()) {
+            if let Ok(message) = self.written.recv_timeout(left) {
+                self.seen.push(message);
+            }
+        }
+        let updates = self.seen[self.cursor..]
+            .iter()
+            .filter(|message| message["method"] == "auth/status_update")
+            .cloned()
+            .collect();
+        self.cursor = self.seen.len();
+        updates
+    }
+
+    fn next_update(&mut self) -> Value {
+        self.until(|message| message["method"] == "auth/status_update")
+    }
+}
+
+/// How long silence is listened to before it counts as nothing sent: twenty of the readings
+/// [`watching`] takes.
+const QUIET: Duration = Duration::from_millis(400);
+
+fn store_brave_key(key: &str) {
+    let directory = bravebot_agent::home::directory().unwrap();
+    std::fs::create_dir_all(&directory).unwrap();
+    bravebot_agent::key_entry::store_brave_key(
+        &directory,
+        &bravebot_config::Secret::new(key.to_string()),
+    )
+    .unwrap();
+}
+
+/// Settings naming a `provider` block whose key, id, address and model carry markers, and that
+/// model as the default.
+fn marked_gateway(name: &str, key: Value) -> PathBuf {
+    let mut options = json!({"baseURL": "http://address-marker.invalid/v1"});
+    if !key.is_null() {
+        options["apiKey"] = key;
+    }
+    let settings = project(name).with_file_name(format!("{name}-status-settings.json"));
+    std::fs::write(
+        &settings,
+        json!({
+            "model": "gateway-marker/model-marker",
+            "provider": {"gateway-marker": {
+                "options": options,
+                "models": {"model-marker": {}},
+            }},
+        })
+        .to_string(),
+    )
+    .unwrap();
+    settings
+}
+
+/// Settings under which Brave's service is configured and a stored premium key has a host to go
+/// to. The test profile's endpoint is a loopback one, which serves without a sign-in.
+fn brave_settings(name: &str) -> PathBuf {
+    let settings = project(name).with_file_name(format!("{name}-status-settings.json"));
+    let mut env = serde_json::Map::new();
+    for (variable, value) in [
+        (bravebot_config::env_var::SIGNING_KEY, "signing-key-marker"),
+        (bravebot_config::env_var::KEY_ID, "key-id-marker"),
+        (
+            bravebot_config::env_var::PREMIUM_ENDPOINT,
+            "https://ai-chat-premium.bsg.brave.com",
+        ),
+    ] {
+        env.insert(variable.to_string(), json!(value));
+    }
+    std::fs::write(&settings, json!({"env": env}).to_string()).unwrap();
+    settings
+}
+
+/// ACP-27: the capability is advertised by `initialize` whether or not a way to sign in is offered.
+#[test]
+fn the_agent_advertises_the_authentication_status() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    for ways in [&Way::ALL[..], &[]] {
+        let mut editor = offering(ways);
+        let result = initialize_with(&mut editor, json!({}));
+        assert_eq!(result["protocolVersion"], 1);
+        assert_eq!(
+            result["agentCapabilities"]["auth"],
+            json!({"status": {}}),
+            "{result}"
+        );
+    }
+    // A newer protocol offered is answered with this one, which has the method.
+    let mut editor = offering(&Way::ALL);
+    let id = editor.request("initialize", json!({"protocolVersion": 2}));
+    let result = editor.response(id)["result"].clone();
+    assert_eq!(result["protocolVersion"], 1);
+    assert_eq!(result["agentCapabilities"]["auth"], json!({"status": {}}));
+}
+
+/// ACP-27: one update for each change made outside the connection, each the whole snapshot, and
+/// none while nothing changes. The regressions it rejects: an update on every reading, no update
+/// for a sign-in made elsewhere, and an update that holds only what changed.
+#[test]
+fn a_sign_in_made_outside_the_connection_is_told_once() {
+    const KEY: &str = "placeholder-brave-key-for-acp-27";
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let mut editor = watching(Some(brave_settings("outside")));
+    initialize_with(&mut editor, json!({}));
+    // Nothing is sent for the first reading, nor for the ones after it that find the same.
+    assert_eq!(editor.updates_for(QUIET), Vec::<Value>::new());
+
+    let before = status(&mut editor);
+    assert_eq!(before, json!({"state": "not_required", "accounts": []}));
+    assert_eq!(editor.updates_for(QUIET), Vec::<Value>::new());
+
+    store_brave_key(KEY);
+    let update = editor.next_update();
+    assert_eq!(update["jsonrpc"], "2.0");
+    assert!(update.get("id").is_none(), "{update}");
+    assert_eq!(
+        update["params"],
+        json!({"state": "authenticated",
+            "accounts": [{"label": "Brave premium service", "active": true}]})
+    );
+    assert_eq!(editor.updates_for(QUIET), Vec::<Value>::new());
+    assert_eq!(status(&mut editor), update["params"]);
+
+    let directory = bravebot_agent::home::directory().unwrap();
+    std::fs::remove_file(directory.join(bravebot_config::brave_key::FILE)).unwrap();
+    assert_eq!(editor.next_update()["params"], before);
+    assert_eq!(editor.updates_for(QUIET), Vec::<Value>::new());
+    for message in &editor.seen {
+        let message = message.to_string();
+        assert!(!message.contains(KEY), "{message}");
+        assert!(!message.contains("marker"), "{message}");
+    }
+}
+
+/// ACP-27: `auth/status` answers before and after a session opens, changes nothing on disk and is
+/// never the authentication error.
+#[test]
+fn auth_status_reads_and_writes_nothing() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let directory = bravebot_agent::home::directory().unwrap();
+    store_brave_key("placeholder-brave-key-for-acp-27");
+    // Every file and directory below the bravebot home, a file with its bytes.
+    let held = |home: &Path| {
+        let mut found: Vec<(PathBuf, Option<Vec<u8>>)> = Vec::new();
+        let mut left = vec![home.to_path_buf()];
+        while let Some(directory) = left.pop() {
+            for entry in std::fs::read_dir(directory).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    left.push(path.clone());
+                    found.push((path, None));
+                } else {
+                    let bytes = std::fs::read(&path).unwrap();
+                    found.push((path, Some(bytes)));
+                }
+            }
+        }
+        found.sort();
+        found
+    };
+    let mut editor = watching(Some(brave_settings("reads")));
+    initialize_with(&mut editor, json!({}));
+    let first = status(&mut editor);
+    assert_eq!(first["state"], "authenticated");
+    let before = held(&directory);
+    for _ in 0..3 {
+        assert_eq!(status(&mut editor), first);
+    }
+    assert_eq!(held(&directory), before);
+    // No session was opened for it, and none was told anything.
+    assert!(
+        editor
+            .seen
+            .iter()
+            .all(|message| message["method"] != "session/update"),
+        "{:#?}",
+        editor.seen
+    );
+}
+
+/// ACP-27: the gateway serving the default model is listed by a fixed label and nothing its block
+/// says: no id, address, model or key. The regression it rejects: the window's rows, which name
+/// the gateway.
+#[test]
+fn a_gateway_is_listed_by_a_fixed_label_and_nothing_it_holds() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let mut editor = watching(Some(marked_gateway("keyed", json!("key-marker"))));
+    initialize_with(&mut editor, json!({}));
+    let held = status(&mut editor);
+    assert_eq!(
+        held,
+        json!({"state": "authenticated",
+            "accounts": [{"label": "A key for a model service", "active": true}]})
+    );
+    let mut editor = watching(Some(marked_gateway("keyless", Value::Null)));
+    initialize_with(&mut editor, json!({}));
+    assert_eq!(
+        status(&mut editor),
+        json!({"state": "not_required", "accounts": []})
+    );
+}
+
+/// ACP-27: the settings are the ones the server was started with, and no session's project. The
+/// regression it rejects: an update taking its default model from a checkout's settings.
+#[test]
+fn a_session_in_a_project_does_not_change_the_status() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("status-project");
+    std::fs::create_dir_all(project.join(".bravebot")).unwrap();
+    std::fs::write(
+        project.join(".bravebot/settings.json"),
+        json!({"model": "keyless-marker/test", "provider": {"keyless-marker": {
+            "options": {"baseURL": "http://127.0.0.1:9/v1"}, "models": {"test": {}},
+        }}})
+        .to_string(),
+    )
+    .unwrap();
+    let mut editor = watching(Some(brave_settings("status-project")));
+    initialize_with(&mut editor, json!({}));
+    let before = status(&mut editor);
+    editor.session(&project);
+    assert_eq!(status(&mut editor), before);
+    assert_eq!(editor.updates_for(QUIET), Vec::<Value>::new());
+    // The readings are still running, and still of the server's own default model.
+    store_brave_key("placeholder-brave-key-for-acp-27");
+    let update = editor.next_update();
+    assert_eq!(update["params"]["state"], "authenticated", "{update}");
+}
+
+/// ACP-27: nothing is read for an editor that has not sent `auth/status`, so a change sends it
+/// nothing. The regression it rejects: the readings starting at `initialize`.
+#[test]
+fn an_editor_that_never_asks_is_told_nothing() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let mut editor = watching(Some(brave_settings("never-asks")));
+    initialize_with(&mut editor, json!({}));
+    // Long enough for a reading started here to have something to differ from.
+    assert_eq!(editor.updates_for(QUIET), Vec::<Value>::new());
+    store_brave_key("placeholder-brave-key-for-acp-27");
+    assert_eq!(editor.updates_for(QUIET), Vec::<Value>::new());
+    // The same setup does send one once the editor has asked.
+    assert_eq!(status(&mut editor)["state"], "authenticated");
+    let directory = bravebot_agent::home::directory().unwrap();
+    std::fs::remove_file(directory.join(bravebot_config::brave_key::FILE)).unwrap();
+    assert_eq!(editor.next_update()["params"]["state"], "not_required");
+}
+
+/// ACP-27: `authenticate` starts no reading for an editor that has not sent `auth/status`. The
+/// regression it rejects: the reading that follows a sign-in starting the periodic ones.
+#[test]
+fn authenticate_starts_no_reading_for_an_editor_that_never_asked() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let mut editor = watching(Some(brave_settings("authenticates")));
+    initialize_with(&mut editor, json!({"auth": {"terminal": true}}));
+    let id = editor.request("authenticate", json!({"methodId": "brave"}));
+    let response = editor.response(id);
+    assert_eq!(response["error"]["code"], -32000, "{response}");
+    // Long enough for a reading started here to have something to differ from.
+    assert_eq!(editor.updates_for(QUIET), Vec::<Value>::new());
+    store_brave_key("placeholder-brave-key-for-acp-27");
+    assert_eq!(editor.updates_for(QUIET), Vec::<Value>::new());
+    // The same setup does send one once the editor has asked.
+    assert_eq!(status(&mut editor)["state"], "authenticated");
+    let directory = bravebot_agent::home::directory().unwrap();
+    std::fs::remove_file(directory.join(bravebot_config::brave_key::FILE)).unwrap();
+    assert_eq!(editor.next_update()["params"]["state"], "not_required");
+}
+
+/// ACP-27: an `auth/status` still waiting when the editor goes is answered, and nothing follows.
+#[test]
+fn an_editor_that_goes_is_answered_and_told_nothing_more() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let mut editor = watching(Some(brave_settings("goes")));
+    initialize_with(&mut editor, json!({}));
+    assert_eq!(status(&mut editor)["state"], "not_required");
+    // Updates are being sent before the editor goes.
+    store_brave_key("placeholder-brave-key-for-acp-27");
+    assert_eq!(editor.next_update()["params"]["state"], "authenticated");
+    let id = editor.request("auth/status", json!({}));
+    assert!(editor.acp.finish(Duration::from_secs(5)));
+    let response = editor.response(id);
+    assert_eq!(response["result"]["state"], "authenticated", "{response}");
+    let directory = bravebot_agent::home::directory().unwrap();
+    std::fs::remove_file(directory.join(bravebot_config::brave_key::FILE)).unwrap();
+    assert_eq!(editor.updates_for(QUIET), Vec::<Value>::new());
+}
+
+/// The messages a server started here writes, read on a thread so that a wait for one can end.
+#[cfg(unix)]
+fn messages_of(child: &mut std::process::Child) -> mpsc::Receiver<Value> {
+    use std::io::{BufRead, BufReader};
+    let (sent, written) = mpsc::channel();
+    let stdout = child.stdout.take().unwrap();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines() {
+            // The test may have stopped reading before the child's last line.
+            if sent
+                .send(serde_json::from_str(&line.unwrap()).unwrap())
+                .is_err()
+            {
+                break;
+            }
+        }
+    });
+    written
+}
+
+/// The message answering `id`, or a failure once [`endpoint::LIMIT`] has passed or the server has
+/// closed its output without writing it.
+#[cfg(unix)]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn answer_within(written: &mpsc::Receiver<Value>, id: u64) -> Value {
+    let until = Instant::now() + endpoint::LIMIT;
+    loop {
+        let left = until.saturating_duration_since(Instant::now());
+        match written.recv_timeout(left) {
+            Ok(message) if message["id"] == id => return message,
+            Ok(_) => {}
+            Err(why) => panic!("the server wrote no answer to {id}: {why}"),
+        }
+    }
+}
+
+/// How the server ended, which it has [`endpoint::LIMIT`] to do before it is killed and the test
+/// fails.
+#[cfg(unix)]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn ended_within(mut child: std::process::Child) -> std::process::ExitStatus {
+    let until = Instant::now() + endpoint::LIMIT;
+    loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            return status;
+        }
+        if Instant::now() >= until {
+            child.kill().unwrap();
+            child.wait().unwrap();
+            panic!("the server did not end");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// ACP-27: a turn signs a Vertex project in with bravebot's own Google sign-in wherever one is
+/// stored and with the Google Cloud CLI otherwise, and an unnamed state directory stores none, so
+/// the status is the CLI's standing. The regression it rejects: a second statement of the turn's
+/// choice that takes "nowhere to keep a sign-in" for one.
+#[cfg(unix)]
+#[test]
+fn a_vertex_default_with_no_state_directory_stands_as_the_cli_does() {
+    use std::io::Write;
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::{Command, Stdio};
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let home = project("acp-nowhere-home");
+    std::fs::create_dir_all(home.join("bin")).unwrap();
+    // A checkout of its own beside `bin`, since no program inside the checkout the server starts
+    // in is run.
+    std::fs::create_dir_all(home.join("work/.git")).unwrap();
+    let gcloud = home.join("bin/gcloud");
+    std::fs::write(&gcloud, "#!/bin/sh\nprintf token-marker\n").unwrap();
+    std::fs::set_permissions(&gcloud, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let settings = home.join("settings.json");
+    std::fs::write(
+        &settings,
+        json!({
+            "model": "google-vertex/model-marker",
+            "provider": {"google-vertex": {
+                "options": {"project": "example-project-1", "location": "us-east5"},
+                "models": {"model-marker": {}},
+            }},
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_bravebot-acp"))
+        .args(["--settings", settings.to_str().unwrap()])
+        .current_dir(home.join("work"))
+        .env_clear()
+        .env(
+            "PATH",
+            format!("{}:/usr/bin:/bin", home.join("bin").display()),
+        )
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    for (id, method, params) in [
+        (1, "initialize", json!({"protocolVersion": 1})),
+        (2, "auth/status", json!({})),
+    ] {
+        writeln!(
+            stdin,
+            "{}",
+            json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params})
+        )
+        .unwrap();
+    }
+    let written = messages_of(&mut child);
+    let answered = answer_within(&written, 2);
+    drop(stdin);
+    assert!(ended_within(child).success());
+    assert_eq!(answered["result"]["state"], "authenticated", "{answered}");
+}
+
+/// ACP-27 with SANDBOX-30: `bravebot-acp` asks the `aws` and the `gcloud` outside the checkout it
+/// was started in, not ones in a `bin` of that checkout that is first on `PATH`.
+#[cfg(unix)]
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "a scratch directory that is not there needs no removing"
+)]
+#[test]
+fn the_binary_starts_no_cli_from_the_checkout_it_runs_in() {
+    use std::io::Write;
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::{Command, Stdio};
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let home = project("acp-planted-home");
+    let _ = std::fs::remove_dir_all(&home);
+    let work = home.join("work");
+    let here = work.join("sub");
+    std::fs::create_dir_all(work.join(".git")).unwrap();
+    std::fs::create_dir_all(&here).unwrap();
+    std::fs::create_dir_all(home.join(".bravebot")).unwrap();
+    let program = |directory: &Path, name: &str, body: String| {
+        std::fs::create_dir_all(directory).unwrap();
+        let path = directory.join(name);
+        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    let marker = |name: &str| home.join(name);
+    for name in ["aws", "gcloud"] {
+        for (directory, which) in [(&work, "planted"), (&home, "installed")] {
+            program(
+                &directory.join("bin"),
+                name,
+                format!(
+                    "printf x >> '{}'; exit 255",
+                    marker(&format!("{which}-{name}")).display()
+                ),
+            );
+        }
+    }
+    let settings = home.join("settings.json");
+    std::fs::write(
+        &settings,
+        json!({"provider": {
+            "amazon-bedrock": {"options": {"region": "us-west-2", "profile": "work"}},
+            "google-vertex": {"options": {"project": "example-project-1", "location": "us-east5"}},
+        }})
+        .to_string(),
+    )
+    .unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_bravebot-acp"))
+        .args(["--settings", settings.to_str().unwrap()])
+        .current_dir(&here)
+        .env_clear()
+        .env("HOME", &home)
+        .env(
+            "PATH",
+            format!(
+                "{}:{}:/usr/bin:/bin",
+                work.join("bin").display(),
+                home.join("bin").display()
+            ),
+        )
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    for (id, method, params) in [
+        (1, "initialize", json!({"protocolVersion": 1})),
+        (2, "auth/status", json!({})),
+    ] {
+        writeln!(
+            stdin,
+            "{}",
+            json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params})
+        )
+        .unwrap();
+    }
+    let written = messages_of(&mut child);
+    let answered = answer_within(&written, 2);
+    drop(stdin);
+    assert!(ended_within(child).success());
+    assert!(answered["result"]["state"].is_string(), "{answered}");
+    for name in ["aws", "gcloud"] {
+        assert!(
+            !marker(&format!("planted-{name}")).exists(),
+            "the {name} in the checkout was started"
+        );
+        assert!(
+            marker(&format!("installed-{name}")).exists(),
+            "no {name} was asked: {answered}"
+        );
+    }
+}
+
+/// ACP-27: no CLI is started before `auth/status` is sent, and one that has not answered is not
+/// started again beside itself. The regressions it rejects: readings starting at `initialize`, and
+/// each `auth/status` leaving one more hung `aws` or `gcloud` behind.
+#[cfg(unix)]
+#[test]
+fn a_hung_cli_is_not_started_again() {
+    use std::io::Write;
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::{Command, Stdio};
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let home = project("acp-started-once-home");
+    let _removed = std::fs::remove_dir_all(&home);
+    std::fs::create_dir_all(home.join("bin")).unwrap();
+    std::fs::create_dir_all(home.join(".bravebot")).unwrap();
+    // A checkout of its own beside `bin`, since no program inside the checkout the server starts
+    // in is run.
+    std::fs::create_dir_all(home.join("work/.git")).unwrap();
+    for name in ["aws", "gcloud"] {
+        let path = home.join("bin").join(name);
+        let started = home.join(format!("started-{name}"));
+        std::fs::write(
+            &path,
+            format!(
+                "#!/bin/sh\nprintf x >> '{}'\nexec sleep 60\n",
+                started.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let settings = home.join("settings.json");
+    std::fs::write(
+        &settings,
+        json!({"provider": {
+            "amazon-bedrock": {"options": {"region": "us-west-2", "profile": "work"}},
+            "google-vertex": {"options": {"project": "example-project-1", "location": "us-east5"}},
+        }})
+        .to_string(),
+    )
+    .unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_bravebot-acp"))
+        .args(["--settings", settings.to_str().unwrap()])
+        .current_dir(home.join("work"))
+        .env_clear()
+        .env("HOME", &home)
+        .env(
+            "PATH",
+            format!("{}:/usr/bin:/bin", home.join("bin").display()),
+        )
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let written = messages_of(&mut child);
+    let mut ask = |id: u64, method: &str, params: Value| {
+        writeln!(
+            stdin,
+            "{}",
+            json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params})
+        )
+        .unwrap();
+        answer_within(&written, id)
+    };
+    let started = |name: &str| {
+        std::fs::read_to_string(home.join(format!("started-{name}"))).unwrap_or_default()
+    };
+    ask(1, "initialize", json!({"protocolVersion": 1}));
+    // Time for a program started at `initialize` to have said so.
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!((started("aws"), started("gcloud")), Default::default());
+    for id in [2, 3] {
+        let answered = ask(id, "auth/status", json!({}));
+        assert!(answered["result"]["state"].is_string(), "{answered}");
+    }
+    drop(ask);
+    drop(stdin);
+    assert!(ended_within(child).success());
+    assert_eq!(
+        (started("aws").as_str(), started("gcloud").as_str()),
+        ("x", "x")
+    );
+}
+
+/// ACP-27: a change is told once to the connection, however many sessions are open, and names
+/// none of them.
+#[test]
+fn a_change_is_told_to_the_connection_and_not_to_each_session() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let settings = marked_gateway("sessions", json!("key-marker"));
+    let mut editor = watching(Some(settings.clone()));
+    initialize_with(&mut editor, json!({}));
+    assert_eq!(status(&mut editor)["state"], "authenticated");
+    editor.session(&project("status-first"));
+    editor.session(&project("status-second"));
+    assert_eq!(editor.updates_for(QUIET), Vec::<Value>::new());
+
+    let keyless = marked_gateway("sessions-keyless", Value::Null);
+    std::fs::rename(keyless, &settings).unwrap();
+    let update = editor.next_update();
+    assert_eq!(
+        update["params"],
+        json!({"state": "not_required", "accounts": []})
+    );
+    assert_eq!(editor.updates_for(QUIET), Vec::<Value>::new());
+}
+
+/// ACP-27: an `aws` that does not answer holds up neither the requests behind the status nor the
+/// end of the connection, and its account is `unknown`, not signed out.
+#[cfg(unix)]
+#[test]
+fn an_aws_that_does_not_answer_holds_up_nothing() {
+    use std::io::Write;
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::{Child, ChildStdin, Command, Stdio};
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let home = project("acp-hung-home");
+    std::fs::create_dir_all(home.join("bin")).unwrap();
+    std::fs::create_dir_all(home.join(".bravebot")).unwrap();
+    // A checkout of its own beside `bin`, since no program inside the checkout the server starts
+    // in is run.
+    std::fs::create_dir_all(home.join("work/.git")).unwrap();
+    let aws = home.join("bin/aws");
+    std::fs::write(&aws, "#!/bin/sh\nexec sleep 20\n").unwrap();
+    std::fs::set_permissions(&aws, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let settings = home.join("settings.json");
+    std::fs::write(
+        &settings,
+        json!({
+            "model": "bedrock-model-marker",
+            "env": {
+                "BRAVEBOT_USE_BEDROCK": "1",
+                "AWS_REGION": "us-west-2",
+                "ANTHROPIC_MODEL": "bedrock-model-marker",
+                "ANTHROPIC_DEFAULT_OPUS_MODEL": "bedrock-model-marker",
+            },
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let start = |messages: &[Value]| -> (Child, ChildStdin, mpsc::Receiver<Value>) {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_bravebot-acp"))
+            .args(["--settings", settings.to_str().unwrap()])
+            .current_dir(home.join("work"))
+            .env_clear()
+            .env("HOME", &home)
+            .env(
+                "PATH",
+                format!("{}:/usr/bin:/bin", home.join("bin").display()),
+            )
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        for message in messages {
+            writeln!(stdin, "{message}").unwrap();
+        }
+        let written = messages_of(&mut child);
+        (child, stdin, written)
+    };
+    let request = |id: u64, method: &str, params: Value| json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
+    let opening = [
+        request(1, "initialize", json!({"protocolVersion": 1})),
+        request(2, "auth/status", json!({})),
+        request(3, "no/such_method", json!({})),
+    ];
+    let next =
+        |written: &mpsc::Receiver<Value>| written.recv_timeout(Duration::from_secs(15)).unwrap();
+
+    let (child, stdin, written) = start(&opening);
+    assert_eq!(next(&written)["id"], 1);
+    // The request behind the status is answered while `aws` is still being waited for.
+    assert_eq!(next(&written)["id"], 3);
+    let answered = next(&written);
+    assert_eq!(answered["id"], 2);
+    assert_eq!(
+        answered["result"],
+        json!({"state": "unknown", "accounts": []})
+    );
+    drop(stdin);
+    assert!(ended_within(child).success());
+
+    let began = Instant::now();
+    let (child, stdin, written) = start(&opening);
+    drop(stdin);
+    assert!(ended_within(child).success());
+    // Well under the five seconds `aws` is given.
+    assert!(
+        began.elapsed() < Duration::from_secs(3),
+        "{:?}",
+        began.elapsed()
+    );
+    let answered = answer_within(&written, 2);
+    assert_eq!(answered["result"]["state"], "unknown", "{answered}");
+
+    // An editor that goes at once is still told what an `aws` answering within a second says.
+    std::fs::write(
+        &aws,
+        concat!(
+            "#!/bin/sh\nsleep 0.3\nprintf '{\"Version\":1,\"AccessKeyId\":\"id-marker\",",
+            "\"SecretAccessKey\":\"secret-marker\",\"SessionToken\":\"token-marker\",",
+            "\"Expiration\":\"2099-01-01T00:00:00Z\"}'\n"
+        ),
+    )
+    .unwrap();
+    let (child, stdin, written) = start(&opening);
+    drop(stdin);
+    assert!(ended_within(child).success());
+    let answered = answer_within(&written, 2);
+    assert_eq!(answered["result"]["state"], "authenticated", "{answered}");
+}
+
 #[test]
 fn the_agent_advertises_what_it_carries_and_nothing_more() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
     let (sent, written) = mpsc::channel();
     let mut editor = Editor {
         acp: Acp::new(
@@ -503,8 +1299,11 @@ fn the_agent_advertises_what_it_carries_and_nothing_more() {
     assert_eq!(prompts["audio"], false);
     assert_eq!(result["agentCapabilities"]["loadSession"], false);
     assert_eq!(result["authMethods"], json!([]));
-    assert!(
-        result["agentCapabilities"]["sessionCapabilities"]["additionalDirectories"].is_object(),
+    // ACP-9, ACP-28: these two of a session's capabilities and no other, `list` and `resume` among
+    // them.
+    assert_eq!(
+        result["agentCapabilities"]["sessionCapabilities"],
+        json!({"additionalDirectories": {}, "fork": {}}),
         "{result}"
     );
 }
@@ -1609,6 +2408,9 @@ fn a_block_that_could_only_be_carried_as_words_is_refused() {
 fn the_binary_writes_only_protocol_messages_to_stdout() {
     use std::io::{BufRead, BufReader, Write};
     use std::process::{Command, Stdio};
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
     let home = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../target/test-scratch")
         .join("acp-binary-home");
@@ -1639,6 +2441,17 @@ fn the_binary_writes_only_protocol_messages_to_stdout() {
         "params": {}})
     )
     .unwrap();
+    // ACP-25: a batch and a request of another version are each answered, and a notification and
+    // an answer without the version are not.
+    for line in [
+        json!([{"jsonrpc": "2.0", "id": 9, "method": "initialize"}]),
+        json!({"jsonrpc": "1.0", "id": 3, "method": "initialize",
+            "params": {"protocolVersion": 1}}),
+        json!({"method": "session/cancel", "params": {"sessionId": "s"}}),
+        json!({"id": 4, "result": {}}),
+    ] {
+        writeln!(stdin, "{line}").unwrap();
+    }
     drop(stdin);
     let lines: Vec<String> = BufReader::new(child.stdout.take().unwrap())
         .lines()
@@ -1652,7 +2465,7 @@ fn the_binary_writes_only_protocol_messages_to_stdout() {
         .iter()
         .map(|line| serde_json::from_str(line).expect("a line that is not JSON"))
         .collect();
-    assert_eq!(messages.len(), 3, "{lines:?}");
+    assert_eq!(messages.len(), 5, "{lines:?}");
     assert_eq!(messages[0]["result"]["protocolVersion"], 1);
     // ACP-15: this program has no `--login` to run `auth login` from, so it offers no method even
     // to a client that runs terminals. The regression it rejects: methods advertised whose
@@ -1660,6 +2473,10 @@ fn the_binary_writes_only_protocol_messages_to_stdout() {
     assert_eq!(messages[0]["result"]["authMethods"], json!([]));
     assert_eq!(messages[1]["error"]["code"], -32700);
     assert_eq!(messages[2]["error"]["code"], -32601);
+    assert_eq!(messages[3]["error"]["code"], -32600);
+    assert_eq!(messages[3].get("id"), Some(&Value::Null));
+    assert_eq!(messages[4]["error"]["code"], -32600);
+    assert_eq!(messages[4]["id"], 3);
     let _ = std::fs::remove_dir_all(&home);
 }
 
@@ -2453,6 +3270,280 @@ fn a_session_stopped_at_the_trust_question_can_still_take_a_prompt() {
     assert_eq!(done["result"]["stopReason"], "end_turn", "{done}");
 }
 
+impl Editor {
+    /// `$/cancel_request` with `params`, which is a notification and so has no response.
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "each caller builds the value for this one call"
+    )]
+    fn cancel_request(&mut self, params: Value) {
+        self.send(json!({"jsonrpc": "2.0", "method": "$/cancel_request", "params": params}));
+    }
+
+    /// The next question put to the editor, left unanswered.
+    fn next_question(&mut self) -> Value {
+        self.until(|message| message["method"] == "session/request_permission")
+    }
+
+    fn approve(&mut self, question: &Value) {
+        self.send(json!({"jsonrpc": "2.0", "id": question["id"],
+            "result": {"outcome": selected("allow-once")}}));
+    }
+}
+
+/// ACP-24. An editor that cancels the prompt request while a write waits on it gets `cancelled`, the
+/// write does not happen even if an approval arrives afterwards, and the model is not asked again.
+///
+/// Rejects: the notification dropped, which leaves the turn waiting and lets the late approval write;
+/// and the prompt answered `cancelled` while its turn is left running, which refuses the next prompt.
+#[test]
+fn cancelling_the_prompt_request_refuses_a_waiting_write_and_asks_the_model_no_more() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("request-cancel-write");
+    let (config, requests, server) = endpoint::endpoint(writing(), None);
+    let mut editor = Editor::on(&config.endpoint, &project);
+    // The agent numbers its questions from 1, so a high start keeps the two sets of ids apart.
+    editor.next = 100;
+    let session = editor.session(&project);
+    let prompt = editor.prompt(&session, text("write it"));
+    editor.answer_next(selected("reject-once"));
+    let question = editor.next_question();
+    editor.cancel_request(json!({"requestId": prompt}));
+    editor.approve(&question);
+    let done = editor.response(prompt);
+    assert_eq!(done["result"]["stopReason"], "cancelled", "{done}");
+    let next = editor.prompt(&session, text("and now this"));
+    let done = editor.response(next);
+    assert_eq!(done["result"]["stopReason"], "end_turn", "{done}");
+    server.join().unwrap();
+    let sent: Vec<String> = requests.try_iter().collect();
+    assert_eq!(sent.len(), 2, "the stopped turn asked the model again");
+    assert!(sent[1].contains("and now this"), "{}", sent[1]);
+    assert!(!project.join("output.txt").exists());
+}
+
+/// ACP-24. A prompt whose model request is still out is stopped too, with no question waiting.
+///
+/// Rejects: a cancel that only refuses a waiting question, which leaves this prompt unanswered.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[test]
+fn cancelling_the_prompt_request_stops_a_model_request_that_is_still_out() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("request-cancel-held");
+    let (config, requests, server) =
+        endpoint::endpoint(vec!["hold".to_string(), endpoint::answer()], None);
+    let mut editor = Editor::on(&config.endpoint, &project);
+    let session = editor.session(&project);
+    let prompt = editor.prompt(&session, text("one"));
+    editor.answer_next(selected("reject-once"));
+    requests.recv_timeout(endpoint::LIMIT).expect("a request");
+    editor.cancel_request(json!({"requestId": prompt}));
+    let done = editor.response(prompt);
+    assert_eq!(done["result"]["stopReason"], "cancelled", "{done}");
+    let next = editor.prompt(&session, text("two"));
+    let done = editor.response(next);
+    assert_eq!(done["result"]["stopReason"], "end_turn", "{done}");
+    server.join().unwrap();
+}
+
+/// ACP-24. At the trust question the answer is no and no turn starts: the model never sees the
+/// abandoned words, a late approval grants nothing, and the next prompt runs untrusted.
+///
+/// Rejects: the question left waiting, which never ends the prompt; and a cancel answered by
+/// starting the turn or by trusting the directory, which would let the next prompt write unasked.
+#[test]
+fn cancelling_the_prompt_request_at_the_trust_question_answers_it_no() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("request-cancel-trust");
+    let (config, requests, server) = endpoint::endpoint(writing(), None);
+    let mut editor = Editor::on(&config.endpoint, &project);
+    editor.next = 100;
+    let session = editor.session(&project);
+    let prompt = editor.prompt(&session, text("abandoned words"));
+    let trust = editor.next_question();
+    editor.cancel_request(json!({"requestId": prompt}));
+    let done = editor.response(prompt);
+    assert_eq!(done["result"]["stopReason"], "cancelled", "{done}");
+    editor.approve(&trust);
+    let next = editor.prompt(&session, text("write it"));
+    let question = editor.answer_next(selected("reject-once"));
+    assert_eq!(question["params"]["toolCall"]["kind"], "edit", "{question}");
+    let done = editor.response(next);
+    assert_eq!(done["result"]["stopReason"], "end_turn", "{done}");
+    server.join().unwrap();
+    let sent: Vec<String> = requests.try_iter().collect();
+    assert!(
+        sent.iter()
+            .all(|request| !request.contains("abandoned words")),
+        "the abandoned prompt reached the model"
+    );
+    assert!(!project.join("output.txt").exists());
+}
+
+/// ACP-24. Only the id of a prompt that is waiting stops anything. Every other notification is
+/// answered with nothing, and the running prompt goes on to its write.
+///
+/// Rejects: a cancel that stops whatever runs; ids compared as text, so that `"103"` is `103`; the
+/// id of the agent's own question taken for the editor's; the id of an answered or refused prompt
+/// taken for the running one; and an error sent back for an id that matches nothing.
+#[test]
+fn a_cancel_request_that_names_no_waiting_prompt_does_nothing() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("request-cancel-unmatched");
+    let mut replies = vec![endpoint::answer()];
+    replies.extend(writing());
+    let (config, _requests, server) = endpoint::endpoint(replies, None);
+    let mut editor = Editor::on(&config.endpoint, &project);
+    editor.next = 100;
+    let session = editor.session(&project);
+    let answered = editor.prompt(&session, text("hello"));
+    editor.answer_next(selected("reject-once"));
+    editor.response(answered);
+    let running = editor.prompt(&session, text("write it"));
+    let question = editor.next_question();
+    let refused = editor.prompt(&session, text("while one runs"));
+    assert_eq!(editor.response(refused)["error"]["code"], -32602);
+    for params in [
+        json!({"requestId": answered}),
+        json!({"requestId": refused}),
+        json!({"requestId": 999}),
+        json!({"requestId": running.to_string()}),
+        json!({"requestId": question["id"]}),
+        json!({"requestId": null}),
+        json!({"sessionId": session}),
+        json!({"id": running}),
+        Value::Null,
+    ] {
+        editor.cancel_request(params.clone());
+        // The turn is waiting on the question, so anything written here answers the notification.
+        let written: Vec<Value> = editor.written.try_iter().collect();
+        assert!(written.is_empty(), "{params}: {written:?}");
+    }
+    editor.approve(&question);
+    let done = editor.response(running);
+    assert_eq!(done["result"]["stopReason"], "end_turn", "{done}");
+    server.join().unwrap();
+    assert!(project.join("output.txt").exists());
+}
+
+/// ACP-24. Of two sessions with a prompt waiting, the one whose prompt is named stops and the other
+/// goes on.
+///
+/// Rejects: a cancel that stops every session, or one picked without reading the id.
+#[test]
+fn cancelling_one_prompt_request_leaves_another_sessions_prompt_running() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let first_project = project("request-cancel-first");
+    let second_project = project("request-cancel-second");
+    let mut replies = vec![writing().remove(0)];
+    replies.extend(writing());
+    let (config, _requests, server) = endpoint::endpoint(replies, None);
+    let mut editor = Editor::on(&config.endpoint, &first_project);
+    editor.next = 100;
+    let first_session = editor.session(&first_project);
+    let second_session = editor.session(&second_project);
+    let first = editor.prompt(&first_session, text("write it"));
+    editor.answer_next(selected("reject-once"));
+    let first_question = editor.next_question();
+    let second = editor.prompt(&second_session, text("write it"));
+    editor.answer_next(selected("reject-once"));
+    editor.next_question();
+    editor.cancel_request(json!({"requestId": second}));
+    let done = editor.response(second);
+    assert_eq!(done["result"]["stopReason"], "cancelled", "{done}");
+    editor.approve(&first_question);
+    let done = editor.response(first);
+    assert_eq!(done["result"]["stopReason"], "end_turn", "{done}");
+    server.join().unwrap();
+    assert!(first_project.join("output.txt").exists());
+    assert!(!second_project.join("output.txt").exists());
+}
+
+/// ACP-24. Nothing says which session an editor meant where it gave two waiting prompts one id, so
+/// both stop.
+///
+/// Rejects: the first session found stopped and the other left running, which stops a different one
+/// from run to run.
+#[test]
+fn a_cancel_request_stops_every_prompt_waiting_under_its_id() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let first_project = project("request-cancel-reused-first");
+    let second_project = project("request-cancel-reused-second");
+    let write = writing().remove(0);
+    let (config, _requests, server) = endpoint::endpoint(vec![write.clone(), write], None);
+    let mut editor = Editor::on(&config.endpoint, &first_project);
+    let first_session = editor.session(&first_project);
+    let second_session = editor.session(&second_project);
+    for session in [&first_session, &second_session] {
+        editor.next = 100;
+        editor.prompt(session, text("write it"));
+        editor.answer_next(selected("reject-once"));
+        editor.next_question();
+    }
+    let shared = editor.next;
+    editor.cancel_request(json!({"requestId": shared}));
+    for _ in [&first_session, &second_session] {
+        let done = editor.response(shared);
+        assert_eq!(done["result"]["stopReason"], "cancelled", "{done}");
+    }
+    server.join().unwrap();
+    assert!(!first_project.join("output.txt").exists());
+    assert!(!second_project.join("output.txt").exists());
+}
+
+/// ACP-24. A request id may be a string or `null` too. A string id is stopped by its own, and a
+/// notification with no `requestId` is not one that names `null`.
+///
+/// Rejects: only numeric ids matched; and a missing `requestId` read as `null`.
+#[test]
+fn a_cancel_request_matches_a_string_id_and_one_with_no_id_does_not_match_null() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("request-cancel-id-kinds");
+    let mut replies = vec![writing().remove(0)];
+    replies.extend(writing());
+    let (config, _requests, server) = endpoint::endpoint(replies, None);
+    let mut editor = Editor::on(&config.endpoint, &project);
+    let session = editor.session(&project);
+    let prompt = |id: &Value| {
+        json!({"jsonrpc": "2.0", "id": id, "method": "session/prompt",
+            "params": {"sessionId": session, "prompt": text("write it")}})
+    };
+    let response = |editor: &mut Editor, id: &Value| {
+        editor.until(|message| message.get("id") == Some(id) && message.get("method").is_none())
+    };
+
+    let named = json!("seven");
+    editor.send(prompt(&named));
+    editor.answer_next(selected("reject-once"));
+    editor.next_question();
+    editor.cancel_request(json!({"requestId": named}));
+    let done = response(&mut editor, &named);
+    assert_eq!(done["result"]["stopReason"], "cancelled", "{done}");
+
+    editor.send(prompt(&Value::Null));
+    let question = editor.next_question();
+    editor.cancel_request(json!({}));
+    editor.approve(&question);
+    let done = response(&mut editor, &Value::Null);
+    assert_eq!(done["result"]["stopReason"], "end_turn", "{done}");
+    server.join().unwrap();
+    assert!(project.join("output.txt").exists());
+}
+
 /// The `available_commands_update` notifications the editor was sent, and the names each listed.
 fn advertised(editor: &Editor) -> Vec<Vec<String>> {
     editor
@@ -2907,12 +3998,34 @@ fn a_compact_command_whose_request_fails_says_so_and_ends_the_prompt() {
 /// Rejects: a cancel that reaches only a turn and leaves the prompt waiting on the summary, and a
 /// stop that ends a cancelled prompt as `end_turn`.
 #[test]
-#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 fn cancelling_a_compact_command_stops_the_summary_and_ends_the_prompt_cancelled() {
     if !test_profile::in_isolated_profile() {
         return;
     }
-    let project = project("slash-compact-cancelled");
+    a_stopped_compact_ends_cancelled("slash-compact-cancelled", |editor, session, _| {
+        editor.send(json!({"jsonrpc": "2.0", "method": "session/cancel",
+            "params": {"sessionId": session}}));
+    });
+}
+
+/// ACP-24. A `/compact` prompt is stopped by its request id as `session/cancel` stops it.
+///
+/// Rejects: a cancel by request id that reaches only a turn and leaves the summary running.
+#[test]
+fn cancelling_a_compact_prompt_request_stops_the_summary() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    a_stopped_compact_ends_cancelled("request-cancel-compact", |editor, _, prompt| {
+        editor.cancel_request(json!({"requestId": prompt}));
+    });
+}
+
+/// A `/compact` whose summary request is out, stopped by `stop`, which is given the session and the
+/// prompt's id.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_stopped_compact_ends_cancelled(name: &str, stop: impl FnOnce(&mut Editor, &str, u64)) {
+    let project = project(name);
     let mut replies = vec![endpoint::answer(); 4];
     // The summary request is held and never answered, and one more reply keeps the stand-in
     // listening so the held connection is not dropped.
@@ -2944,8 +4057,7 @@ fn cancelling_a_compact_command_stops_the_summary_and_ends_the_prompt_cancelled(
     for _ in 0..5 {
         requests.recv_timeout(endpoint::LIMIT).expect("a request");
     }
-    editor.send(json!({"jsonrpc": "2.0", "method": "session/cancel",
-        "params": {"sessionId": session}}));
+    stop(&mut editor, &session, prompt);
     let done = editor.response(prompt);
     assert_eq!(done["result"]["stopReason"], "cancelled", "{done}");
     assert_eq!(
@@ -3281,8 +4393,8 @@ fn a_turn_whose_model_states_no_window_sends_no_usage_update() {
 ///
 /// Rejects: an adapter that never says it, one that says it on every session, and one that says it
 /// on every prompt rather than once.
-#[test]
 #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[test]
 fn an_acp_session_with_quarantine_off_says_so_in_its_opening_notes_and_an_ordinary_one_does_not() {
     if !test_profile::in_isolated_profile() {
         return;
@@ -3313,4 +4425,1413 @@ fn an_acp_session_with_quarantine_off_says_so_in_its_opening_notes_and_an_ordina
             .count();
         assert_eq!(said, usize::from(says), "{name}: {:?}", editor.texts());
     }
+}
+
+/// Everything the adapter writes on reading `line`, for a line that starts no turn.
+fn written_for(editor: &mut Editor, line: &Value) -> Vec<Value> {
+    editor.send(line.clone());
+    editor.written.try_iter().collect()
+}
+
+/// ACP-25: a request with a bad envelope or bad parameters is answered with one error, under its
+/// own id where that is an id and null where not. A notification or an answer that is not one is
+/// written nothing at all.
+///
+/// Rejects: any of these reaching a handler, which for `initialize` answers with a result; a
+/// `result` sent beside the error; an id that is no id echoed back; and a dropped line answered.
+#[test]
+fn a_bad_envelope_is_answered_only_where_the_line_is_a_request() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let mut editor = offering(&[]);
+    let init = |id: Value| {
+        json!({"jsonrpc": "2.0", "id": id, "method": "initialize",
+            "params": {"protocolVersion": 1}})
+    };
+    let with = |member: &str, value: Value| {
+        let mut line = init(json!(7));
+        line[member] = value;
+        line
+    };
+    for (line, code, id) in [
+        (
+            json!({"id": 7, "method": "initialize", "params": {"protocolVersion": 1}}),
+            -32600,
+            json!(7),
+        ),
+        (with("jsonrpc", json!("1.0")), -32600, json!(7)),
+        (with("jsonrpc", json!(2.0)), -32600, json!(7)),
+        (with("method", json!(7)), -32600, json!(7)),
+        (with("params", json!("oops")), -32600, json!(7)),
+        (with("result", json!({})), -32600, json!(7)),
+        (
+            with("error", json!({"code": 1, "message": "no"})),
+            -32600,
+            json!(7),
+        ),
+        (init(json!({"a": 1})), -32600, Value::Null),
+        (init(json!([7])), -32600, Value::Null),
+        (init(json!(true)), -32600, Value::Null),
+        (init(json!(1.5)), -32600, Value::Null),
+        (with("params", json!([1])), -32602, json!(7)),
+        (with("params", Value::Null), -32602, json!(7)),
+        (
+            with("params", json!({"protocolVersion": "1"})),
+            -32602,
+            json!(7),
+        ),
+        (with("method", json!("session/cancel")), -32601, json!(7)),
+        (with("method", json!("session/update")), -32601, json!(7)),
+        (
+            with("method", json!("session/request_permission")),
+            -32601,
+            json!(7),
+        ),
+        (json!([init(json!(7))]), -32600, Value::Null),
+        (json!(42), -32600, Value::Null),
+        (json!({}), -32600, Value::Null),
+    ] {
+        let wrote = written_for(&mut editor, &line);
+        assert_eq!(wrote.len(), 1, "{line}: {wrote:#?}");
+        assert_eq!(wrote[0]["jsonrpc"], "2.0", "{line}: {wrote:#?}");
+        assert_eq!(wrote[0]["error"]["code"], code, "{line}: {wrote:#?}");
+        assert_eq!(wrote[0].get("id"), Some(&id), "{line}: {wrote:#?}");
+        assert!(wrote[0].get("result").is_none(), "{line}: {wrote:#?}");
+    }
+    for id in [json!("a"), json!(-3), Value::Null] {
+        let wrote = written_for(&mut editor, &init(id.clone()));
+        assert_eq!(wrote.len(), 1, "{id}: {wrote:#?}");
+        assert_eq!(wrote[0].get("id"), Some(&id), "{wrote:#?}");
+        assert_eq!(wrote[0]["result"]["protocolVersion"], 1, "{wrote:#?}");
+    }
+    for line in [
+        json!({"method": "initialize", "params": {"protocolVersion": 1}}),
+        json!({"jsonrpc": "2.0", "method": "initialize", "params": {"protocolVersion": 1}}),
+        json!({"jsonrpc": "2.0", "method": "no/such", "params": {}}),
+        json!({"jsonrpc": "2.0", "method": 7}),
+        json!({"id": 1, "result": {}}),
+        json!({"jsonrpc": "2.0", "id": 1}),
+        json!({"jsonrpc": "2.0", "id": {}, "result": {}}),
+        json!({"jsonrpc": "2.0", "result": {}}),
+    ] {
+        let wrote = written_for(&mut editor, &line);
+        assert!(wrote.is_empty(), "{line}: {wrote:#?}");
+    }
+}
+
+/// ACP-25: a `session/prompt` whose envelope is bad starts no turn. The editor is put no trust
+/// question and the model is sent nothing, and the next good prompt runs.
+///
+/// Rejects: the request handled and an error sent as well, or handled with the version unread.
+#[test]
+fn a_prompt_with_a_bad_envelope_starts_no_turn() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("envelope-prompt");
+    let (config, requests, server) = endpoint::endpoint(vec![endpoint::answer()], None);
+    let mut editor = Editor::on(&config.endpoint, &project);
+    editor.next = 100;
+    let session = editor.session(&project);
+    let params = json!({"sessionId": session, "prompt": text("zyzzyva")});
+    for (id, line) in [
+        json!({"id": 201, "method": "session/prompt", "params": params}),
+        json!({"jsonrpc": "1.0", "id": 202, "method": "session/prompt", "params": params}),
+        json!({"jsonrpc": "2.0", "id": 203, "method": "session/prompt", "params": params,
+            "result": {}}),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        editor.send(line);
+        let refused = editor.response(201 + id as u64);
+        assert_eq!(refused["error"]["code"], -32600, "{refused}");
+    }
+    assert!(
+        editor
+            .seen
+            .iter()
+            .all(|message| message.get("method") != Some(&json!("session/request_permission"))),
+        "{:#?}",
+        editor.seen
+    );
+    let prompt = editor.prompt(&session, text("hello"));
+    editor.answer_next(selected("reject-once"));
+    let done = editor.response(prompt);
+    assert_eq!(done["result"]["stopReason"], "end_turn", "{done}");
+    server.join().unwrap();
+    let sent: Vec<String> = requests.try_iter().collect();
+    assert_eq!(sent.len(), 1, "{sent:#?}");
+    assert!(!sent[0].contains("zyzzyva"), "{}", sent[0]);
+}
+
+/// Lines that would approve the question `id` but are each not an answer to it. The last two name a
+/// `method`, which makes them requests, and they are refused as requests.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn not_answers(id: &Value) -> Vec<Value> {
+    let result = json!({"outcome": selected("allow-once")});
+    let number = id.as_u64().expect("a question id");
+    // A reader that does not check `jsonrpc` would approve the first, so the question must not
+    // move on it.
+    vec![
+        json!({"id": id, "result": result}),
+        json!({"jsonrpc": "2.0", "id": id}),
+        json!({"jsonrpc": "1.0", "id": id, "result": result}),
+        json!({"jsonrpc": 2.0, "id": id, "result": result}),
+        json!({"jsonrpc": "2.0", "id": number.to_string(), "result": result}),
+        json!({"jsonrpc": "2.0", "id": number as f64, "result": result}),
+        json!({"jsonrpc": "2.0", "id": id, "method": 7, "result": result}),
+        json!({"jsonrpc": "2.0", "id": id, "method": "session/request_permission",
+            "result": result}),
+    ]
+}
+
+/// ACP-25, ACP-3: a line that is not an answer neither approves nor refuses. Each question is put
+/// every such line and then answered properly, and the proper answer is the one that counts.
+///
+/// Rejects: an approval taken from a line without `jsonrpc` or of another version, which writes
+/// `first.txt`; and a bad answer consumed as a refusal, which leaves `second.txt` unwritten.
+#[test]
+fn a_line_that_is_not_an_answer_leaves_the_question_waiting() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("envelope-answers");
+    let write =
+        |path: &str| endpoint::tool("write_file", json!({"path": path, "contents": "written"}));
+    let (config, _requests, server) = endpoint::endpoint(
+        vec![write("first.txt"), write("second.txt"), endpoint::answer()],
+        None,
+    );
+    let mut editor = Editor::on(&config.endpoint, &project);
+    // The agent numbers its questions from 1, so a high start keeps the two sets of ids apart.
+    editor.next = 100;
+    let session = editor.session(&project);
+    let prompt = editor.prompt(&session, text("write both"));
+    let reject = |question: &Value| {
+        json!({"jsonrpc": "2.0", "id": question["id"],
+            "result": {"outcome": selected("reject-once")}})
+    };
+    let trust = editor.next_question();
+    for line in not_answers(&trust["id"]) {
+        editor.send(line);
+    }
+    editor.send(reject(&trust));
+    // A write is asked about, so the directory was not trusted.
+    let first = editor.next_question();
+    for line in not_answers(&first["id"]) {
+        editor.send(line);
+    }
+    editor.send(reject(&first));
+    let second = editor.next_question();
+    for line in not_answers(&second["id"]) {
+        editor.send(line);
+    }
+    editor.approve(&second);
+    let done = editor.response(prompt);
+    assert_eq!(done["result"]["stopReason"], "end_turn", "{done}");
+    server.join().unwrap();
+    assert!(
+        !project.join("first.txt").exists(),
+        "a line that is not an answer approved a write"
+    );
+    assert!(
+        project.join("second.txt").exists(),
+        "a line that is not an answer refused a write"
+    );
+}
+
+/// See that no model request arrives. A turn sends from a thread of its own and nothing signals a
+/// request that is never sent, so this waits a while for one.
+fn no_request(requests: &mpsc::Receiver<String>, why: &str) {
+    assert!(
+        requests.recv_timeout(Duration::from_millis(500)).is_err(),
+        "{why}"
+    );
+}
+
+/// Send every line of [`not_answers`] to `question`, and see that the turn stays where it is: the
+/// model, sent one request so far, is sent no other.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn sent_no_answer(editor: &mut Editor, question: &Value, requests: &mpsc::Receiver<String>) {
+    requests.recv_timeout(endpoint::LIMIT).expect("a request");
+    for line in not_answers(&question["id"]) {
+        editor.send(line);
+    }
+    assert!(
+        requests.recv_timeout(Duration::from_millis(500)).is_err(),
+        "the turn went on past a question nobody answered"
+    );
+}
+
+/// ACP-4, ACP-25: a question that was sent only lines that are not answers is still waiting, so
+/// `session/cancel` refuses it.
+///
+/// Rejects: such a line consumed as a refusal or taken as an approval, either of which lets the turn
+/// go on to the model.
+#[test]
+fn a_question_left_waiting_by_a_bad_answer_is_refused_by_a_cancel() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("envelope-then-cancel");
+    let (config, requests, _server) = endpoint::endpoint(writing(), None);
+    let mut editor = Editor::on(&config.endpoint, &project);
+    editor.next = 100;
+    let session = editor.session(&project);
+    let prompt = editor.prompt(&session, text("write it"));
+    editor.answer_next(selected("reject-once"));
+    let question = editor.next_question();
+    sent_no_answer(&mut editor, &question, &requests);
+    editor.send(json!({"jsonrpc": "2.0", "method": "session/cancel",
+        "params": {"sessionId": session}}));
+    let done = editor.response(prompt);
+    assert_eq!(done["result"]["stopReason"], "cancelled", "{done}");
+    assert!(!project.join("output.txt").exists());
+}
+
+/// ACP-4, ACP-25: and the end of the input refuses it.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[test]
+fn a_question_left_waiting_by_a_bad_answer_is_refused_by_the_end_of_the_input() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("envelope-then-end");
+    let (config, requests, server) = endpoint::endpoint(writing(), None);
+    let mut editor = Editor::on(&config.endpoint, &project);
+    editor.next = 100;
+    let session = editor.session(&project);
+    editor.prompt(&session, text("write it"));
+    editor.answer_next(selected("reject-once"));
+    let question = editor.next_question();
+    sent_no_answer(&mut editor, &question, &requests);
+    drop(editor);
+    requests
+        .recv_timeout(endpoint::LIMIT)
+        .expect("the turn never went on past the refused write");
+    server.join().unwrap();
+    assert!(!project.join("output.txt").exists());
+}
+
+/// ACP-25: a cancel of either kind whose envelope or parameters are bad stops nothing and is not
+/// replied to: the write it arrived during is still asked about, and lands once approved.
+///
+/// Rejects: a notification carried out without the version, and one answered with an error.
+#[test]
+fn a_cancel_with_a_bad_envelope_stops_nothing_and_is_not_answered() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("envelope-cancels");
+    let (config, _requests, server) = endpoint::endpoint(writing(), None);
+    let mut editor = Editor::on(&config.endpoint, &project);
+    editor.next = 100;
+    let session = editor.session(&project);
+    let prompt = editor.prompt(&session, text("write it"));
+    editor.answer_next(selected("reject-once"));
+    let question = editor.next_question();
+    for (method, params) in [
+        ("session/cancel", json!({"sessionId": session})),
+        ("$/cancel_request", json!({"requestId": prompt})),
+    ] {
+        for line in [
+            json!({"method": method, "params": params}),
+            json!({"jsonrpc": "1.0", "method": method, "params": params}),
+            json!({"jsonrpc": "2.0", "method": method, "params": [params]}),
+            json!({"jsonrpc": "2.0", "method": method, "params": params, "result": {}}),
+            json!({"jsonrpc": "2.0", "method": method, "params": params,
+                "error": {"code": 1, "message": "no"}}),
+        ] {
+            editor.send(line);
+        }
+    }
+    editor.approve(&question);
+    let done = editor.response(prompt);
+    assert_eq!(done["result"]["stopReason"], "end_turn", "{done}");
+    server.join().unwrap();
+    assert!(project.join("output.txt").exists());
+    assert!(
+        editor
+            .seen
+            .iter()
+            .all(|message| message.get("error").is_none()),
+        "{:#?}",
+        editor.seen
+    );
+}
+
+/// ACP-3: an answer that holds an `error` refuses, whatever `result` is beside it, for the trust
+/// question and for a write. A null `error` is still an `error` member.
+///
+/// Rejects: the `result` read without looking for the `error`, which trusts the directory or
+/// writes the file.
+#[test]
+fn an_answer_with_an_error_beside_an_approval_refuses() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    for (name, error) in [
+        (
+            "envelope-error-and-result",
+            json!({"code": -32601, "message": "method not found"}),
+        ),
+        ("envelope-null-error-and-result", Value::Null),
+    ] {
+        let project = project(name);
+        let (config, _requests, server) = endpoint::endpoint(writing(), None);
+        let mut editor = Editor::on(&config.endpoint, &project);
+        editor.next = 100;
+        let session = editor.session(&project);
+        let prompt = editor.prompt(&session, text("write it"));
+        let failed = |question: &Value| {
+            json!({"jsonrpc": "2.0", "id": question["id"], "error": error,
+                "result": {"outcome": selected("allow-once")}})
+        };
+        let trust = editor.next_question();
+        editor.send(failed(&trust));
+        // A write is asked about, so the directory was not trusted.
+        let write = editor.next_question();
+        editor.send(failed(&write));
+        let done = editor.response(prompt);
+        assert_eq!(done["result"]["stopReason"], "end_turn", "{name}: {done}");
+        server.join().unwrap();
+        assert!(!project.join("output.txt").exists(), "{name}");
+    }
+}
+
+/// The params of a `session/prompt` that carries `key` where ACP-26 reads one.
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "each caller builds the value for this one call"
+)]
+fn keyed_params(session: &str, blocks: Value, key: &Value) -> Value {
+    json!({"sessionId": session, "prompt": blocks, "_meta": {"bravebot/idempotencyKey": key}})
+}
+
+impl Editor {
+    fn keyed(&mut self, session: &str, words: &str, key: &str) -> u64 {
+        self.request(
+            "session/prompt",
+            keyed_params(session, text(words), &json!(key)),
+        )
+    }
+
+    /// Whether nothing has answered `id` in what has been read.
+    fn unanswered(&self, id: u64) -> bool {
+        !self
+            .seen
+            .iter()
+            .any(|message| message["id"] == json!(id) && message.get("method").is_none())
+    }
+
+    /// How many questions have been put to the editor in what has been read.
+    fn questions(&self) -> usize {
+        self.seen
+            .iter()
+            .filter(|message| message["method"] == "session/request_permission")
+            .count()
+    }
+
+    fn updates_sent(&self) -> usize {
+        self.seen
+            .iter()
+            .filter(|message| message["method"] == "session/update")
+            .count()
+    }
+}
+
+/// The result of a keyed prompt that succeeded.
+fn keyed_result(stop: &str, message: &str) -> Value {
+    json!({"stopReason": stop, "_meta": {"bravebot/messageId": message}})
+}
+
+/// ACP-26. The agent says it reads keys, and still speaks version 1 to a client that offers 2.
+#[test]
+fn the_agent_advertises_prompt_keys_on_version_one() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let (sent, written) = mpsc::channel();
+    let mut editor = Editor {
+        acp: Acp::new(
+            Box::new(move |message| drop(sent.send(message))),
+            Box::new(|| {}),
+            None,
+        ),
+        written,
+        seen: Vec::new(),
+        cursor: 0,
+        next: 0,
+    };
+    let id = editor.request(
+        "initialize",
+        json!({"protocolVersion": 2, "clientCapabilities": {}}),
+    );
+    let result = editor.response(id)["result"].clone();
+    assert_eq!(result["protocolVersion"], 1, "{result}");
+    assert_eq!(
+        result["agentCapabilities"]["_meta"]["bravebot/promptIdempotency"], true,
+        "{result}"
+    );
+}
+
+/// ACP-26. A keyed prompt sent again once it has ended, under a new request id, is answered with
+/// the result and message id it had. The model is asked once, nothing is said again, and the
+/// conversation holds the words once. The same key with other words is refused and leaves the
+/// record as it was.
+///
+/// Rejects: a retry that starts a turn, one answered with a new message id, a comparison that takes
+/// in `_meta` and so refuses a retry whose `_meta` differs, a replayed transcript, and a conflict
+/// that overwrites the record.
+#[test]
+fn a_keyed_prompt_sent_again_is_answered_as_before_and_runs_no_turn() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("key-replay");
+    let (config, requests, _server) = endpoint::endpoint(vec![endpoint::answer(); 4], None);
+    let mut editor = Editor::on(&config.endpoint, &project);
+    let session = editor.session(&project);
+    let first = editor.keyed(&session, "the marker words", "k1");
+    editor.answer_next(selected("reject-once"));
+    let done = editor.response(first);
+    assert_eq!(done["result"], keyed_result("end_turn", "acp-1"), "{done}");
+    let told = editor.updates_sent();
+
+    let mut params = keyed_params(&session, text("the marker words"), &json!("k1"));
+    params["_meta"]["attempt"] = json!(2);
+    params["idempotencyKey"] = json!("another");
+    let again = editor.request("session/prompt", params);
+    let replayed = editor.response(again);
+    assert_eq!(replayed["result"], done["result"], "{replayed}");
+
+    let clash = editor.keyed(&session, "other secret words", "k1");
+    let refused = editor.response(clash);
+    assert_eq!(refused["error"]["code"], -32602, "{refused}");
+    let said = refused["error"]["message"].as_str().unwrap();
+    assert!(said.contains("another prompt"), "{said}");
+    assert!(!said.contains("secret"), "{said}");
+    let again = editor.keyed(&session, "the marker words", "k1");
+    assert_eq!(editor.response(again)["result"], done["result"]);
+    assert_eq!(editor.updates_sent(), told, "something was said again");
+    assert_eq!(requests.try_iter().count(), 1, "a retry asked the model");
+
+    let next = editor.prompt(&session, text("and now this"));
+    let done = editor.response(next);
+    assert_eq!(done["result"], json!({"stopReason": "end_turn"}), "{done}");
+    let sent: Vec<String> = requests.try_iter().collect();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(
+        sent[0].matches("the marker words").count(),
+        1,
+        "{}",
+        sent[0]
+    );
+}
+
+/// ACP-26. A retry that arrives while the first prompt's turn runs waits for it: one question, one
+/// write, one turn, and both requests answered with its outcome. Any other prompt meanwhile is
+/// refused, and so is the key with other words.
+///
+/// Rejects: a retry refused as a second prompt, one answered before the turn ends, one that starts
+/// a second turn once the first ends, and an original request left unanswered.
+#[test]
+fn a_retry_while_the_turn_runs_waits_for_it_and_gets_its_outcome() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("key-running");
+    let mut replies = writing();
+    replies.push(endpoint::answer());
+    let (config, requests, _server) = endpoint::endpoint(replies, None);
+    let mut editor = Editor::on(&config.endpoint, &project);
+    let session = editor.session(&project);
+    let first = editor.keyed(&session, "write it", "k1");
+    editor.answer_next(selected("reject-once"));
+    let question = editor.next_question();
+
+    let retry = editor.keyed(&session, "write it", "k1");
+    let clash = editor.keyed(&session, "write something else", "k1");
+    let other = editor.keyed(&session, "write it", "k2");
+    let unkeyed = editor.prompt(&session, text("write it"));
+    let refused = editor.response(clash);
+    let said = refused["error"]["message"].as_str().unwrap_or_default();
+    assert!(said.contains("another prompt"), "{refused}");
+    for id in [other, unkeyed] {
+        let refused = editor.response(id);
+        assert_eq!(
+            refused["error"]["message"], "a prompt is already running",
+            "{refused}"
+        );
+    }
+    assert!(editor.unanswered(retry), "the retry did not wait");
+
+    editor.approve(&question);
+    let done = editor.response(first);
+    assert_eq!(done["result"], keyed_result("end_turn", "acp-1"), "{done}");
+    let replayed = editor.response(retry);
+    assert_eq!(replayed["result"], done["result"], "{replayed}");
+    assert_eq!(editor.questions(), 2, "the trust question and one write");
+    assert_eq!(requests.try_iter().count(), 2, "one turn asks twice");
+    // A key refused because another prompt was running is recorded nowhere, and runs now.
+    let later = editor.keyed(&session, "write it", "k2");
+    assert_eq!(
+        editor.response(later)["result"],
+        keyed_result("end_turn", "acp-2")
+    );
+}
+
+/// ACP-26, ACP-4. A prompt the person stopped stays stopped: the waiting retry and every later one
+/// get `cancelled`, and no turn starts for the key again.
+///
+/// Rejects: a cancelled outcome left out of the record, so that a retry starts the turn over, and a
+/// waiting retry left unanswered by the stop.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[test]
+fn a_cancelled_keyed_prompt_stays_cancelled_when_sent_again() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("key-cancel");
+    let replies = vec!["hold".to_string(), endpoint::answer(), endpoint::answer()];
+    let (config, requests, _server) = endpoint::endpoint(replies, None);
+    let mut editor = Editor::on(&config.endpoint, &project);
+    let session = editor.session(&project);
+    let first = editor.keyed(&session, "one", "k1");
+    editor.answer_next(selected("reject-once"));
+    requests.recv_timeout(endpoint::LIMIT).expect("a request");
+    let retry = editor.keyed(&session, "one", "k1");
+    editor.send(json!({"jsonrpc": "2.0", "method": "session/cancel",
+        "params": {"sessionId": session}}));
+    for id in [first, retry] {
+        let done = editor.response(id);
+        assert_eq!(done["result"], keyed_result("cancelled", "acp-1"), "{done}");
+    }
+    let again = editor.keyed(&session, "one", "k1");
+    let done = editor.response(again);
+    assert_eq!(done["result"], keyed_result("cancelled", "acp-1"), "{done}");
+    no_request(&requests, "the turn was started again");
+    // A new key is a new prompt.
+    let new = editor.keyed(&session, "one", "k2");
+    assert_eq!(
+        editor.response(new)["result"],
+        keyed_result("end_turn", "acp-2")
+    );
+}
+
+/// ACP-26, ACP-24. `$/cancel_request` stops the prompt by the id of the request that sent it or of a
+/// retry waiting on it, and either way the key is recorded as cancelled.
+///
+/// Rejects: a cancel that matches only the first request's id, and one whose outcome is not recorded.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[test]
+fn a_cancel_request_for_a_prompt_or_its_retry_is_recorded_as_cancelled() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("key-cancel-request");
+    let replies = vec!["hold".to_string(), "hold".to_string(), endpoint::answer()];
+    let (config, requests, _server) = endpoint::endpoint(replies, None);
+    let mut editor = Editor::on(&config.endpoint, &project);
+    let session = editor.session(&project);
+    for (key, message, by_retry) in [("k1", "acp-1", false), ("k2", "acp-2", true)] {
+        let first = editor.keyed(&session, key, key);
+        if !by_retry {
+            editor.answer_next(selected("reject-once"));
+        }
+        requests.recv_timeout(endpoint::LIMIT).expect("a request");
+        let retry = editor.keyed(&session, key, key);
+        editor.cancel_request(json!({"requestId": if by_retry { retry } else { first }}));
+        for id in [first, retry] {
+            let done = editor.response(id);
+            assert_eq!(done["result"], keyed_result("cancelled", message), "{done}");
+        }
+        let again = editor.keyed(&session, key, key);
+        let done = editor.response(again);
+        assert_eq!(done["result"], keyed_result("cancelled", message), "{done}");
+    }
+    no_request(&requests, "a turn was started again");
+}
+
+/// ACP-26, ACP-4. A retry of a prompt held on the trust question asks no second question and answers
+/// none: the turn waits for the person, and both requests end as it does.
+///
+/// Rejects: a second question, a retry that releases the turn, and a retry refused.
+#[test]
+fn a_retry_at_the_trust_question_asks_nothing_more() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("key-trust");
+    let (config, requests, _server) = endpoint::endpoint(vec![endpoint::answer(); 2], None);
+    let mut editor = Editor::on(&config.endpoint, &project);
+    let session = editor.session(&project);
+    let first = editor.keyed(&session, "one", "k1");
+    let question = editor.next_question();
+    let retry = editor.keyed(&session, "one", "k1");
+    let flush = editor.prompt(&session, text("two"));
+    editor.response(flush);
+    assert!(editor.unanswered(retry), "the retry did not wait");
+    assert_eq!(editor.questions(), 1);
+    no_request(&requests, "the turn did not wait");
+    editor.send(json!({"jsonrpc": "2.0", "id": question["id"],
+        "result": {"outcome": selected("reject-once")}}));
+    for id in [first, retry] {
+        let done = editor.response(id);
+        assert_eq!(done["result"], keyed_result("end_turn", "acp-1"), "{done}");
+    }
+    assert_eq!(requests.try_iter().count(), 1);
+}
+
+/// ACP-26, ACP-4. Stopping a prompt held on the trust question answers its retry `cancelled` too, and
+/// a later retry neither asks the question again nor starts a turn.
+///
+/// Rejects: the stop at the trust question left out of the record.
+#[test]
+fn a_keyed_prompt_stopped_at_the_trust_question_stays_cancelled() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("key-trust-cancel");
+    let (config, requests, _server) = endpoint::endpoint(vec![endpoint::answer(); 2], None);
+    let mut editor = Editor::on(&config.endpoint, &project);
+    let session = editor.session(&project);
+    let first = editor.keyed(&session, "one", "k1");
+    editor.next_question();
+    let retry = editor.keyed(&session, "one", "k1");
+    editor.send(json!({"jsonrpc": "2.0", "method": "session/cancel",
+        "params": {"sessionId": session}}));
+    for id in [first, retry] {
+        let done = editor.response(id);
+        assert_eq!(done["result"], keyed_result("cancelled", "acp-1"), "{done}");
+    }
+    let again = editor.keyed(&session, "one", "k1");
+    let done = editor.response(again);
+    assert_eq!(done["result"], keyed_result("cancelled", "acp-1"), "{done}");
+    assert_eq!(editor.questions(), 1);
+    no_request(&requests, "the turn was started again");
+}
+
+/// ACP-26, ACP-8. A turn that failed is the outcome of its key: a retry gets the same error, code,
+/// sentence and `data`, and the model is not asked again.
+///
+/// Rejects: an error left out of the record, so that a retry runs the turn again, and one replayed
+/// without its `data`.
+#[test]
+fn a_failed_keyed_turn_is_replayed_as_it_failed() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("key-failed");
+    let replies = vec!["fail".to_string(), endpoint::answer()];
+    let (config, requests, _server) = endpoint::endpoint(replies, None);
+    let mut editor = Editor::on(&config.endpoint, &project);
+    let session = editor.session(&project);
+    let first = editor.keyed(&session, "one", "k1");
+    editor.answer_next(selected("reject-once"));
+    let done = editor.response(first);
+    assert_eq!(done["error"]["code"], -32603, "{done}");
+    assert_eq!(done["error"]["data"]["kind"], "refused", "{done}");
+    let again = editor.keyed(&session, "one", "k1");
+    let replayed = editor.response(again);
+    assert_eq!(replayed["error"], done["error"], "{replayed}");
+    assert_eq!(requests.try_iter().count(), 1, "the turn ran again");
+}
+
+/// ACP-26. A prompt the bridge refused to send is recorded too: the key is spent, so a retry gets the
+/// refusal even while another prompt runs, and the key takes no other words.
+///
+/// Rejects: a refusal from the send left out of the record.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[test]
+fn a_keyed_prompt_the_send_refuses_keeps_its_refusal() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("key-send-refused");
+    let (config, requests, _server) =
+        endpoint::endpoint(vec!["hold".to_string(), endpoint::answer()], None);
+    let mut editor = Editor::on(&config.endpoint, &project);
+    let session = editor.session(&project);
+    let picture = json!([{"type": "image", "mimeType": "image/tiff", "data": PICTURE_BASE64}]);
+    let params = keyed_params(&session, picture, &json!("k1"));
+    let first = editor.request("session/prompt", params.clone());
+    editor.answer_next(selected("reject-once"));
+    let refused = editor.response(first);
+    assert_eq!(refused["error"]["code"], -32602, "{refused}");
+    let running = editor.prompt(&session, text("two"));
+    requests.recv_timeout(endpoint::LIMIT).expect("a request");
+    let again = editor.request("session/prompt", params);
+    let replayed = editor.response(again);
+    assert_eq!(replayed["error"], refused["error"], "{replayed}");
+    assert!(editor.unanswered(running));
+    let clash = editor.keyed(&session, "three", "k1");
+    let clash = editor.response(clash);
+    let said = clash["error"]["message"].as_str().unwrap_or_default();
+    assert!(said.contains("another prompt"), "{clash}");
+}
+
+/// ACP-26, ACP-13. A command is a prompt like any other: sent again under its key it is not run
+/// again.
+///
+/// Rejects: keys read only for prompts that become turns.
+#[test]
+fn a_keyed_command_sent_again_does_not_run_again() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("key-command");
+    let (config, requests, _server) = endpoint::endpoint(vec![endpoint::answer()], None);
+    let mut editor = Editor::on_settings(commands_on(), &config.endpoint, &project);
+    let session = editor.session(&project);
+    for (key, message, command) in [("k1", "acp-1", "/status"), ("k2", "acp-2", "/compact")] {
+        let first = editor.keyed(&session, command, key);
+        if key == "k1" {
+            editor.answer_next(selected("reject-once"));
+        }
+        let done = editor.response(first);
+        assert_eq!(done["result"], keyed_result("end_turn", message), "{done}");
+        let said = editor.texts().len();
+        let again = editor.keyed(&session, command, key);
+        let replayed = editor.response(again);
+        assert_eq!(replayed["result"], done["result"], "{replayed}");
+        assert_eq!(editor.texts().len(), said, "{command} ran again");
+    }
+    no_request(&requests, "a command sent again reached the model");
+}
+
+/// ACP-26. A key is read from the one member of `_meta` and nowhere else. The top-level
+/// `idempotencyKey` of version 2, which a version 1 client may send, a `_meta` without the member,
+/// and words in the prompt that spell one are not keys: each such prompt runs its own turn and its
+/// result has no `_meta`.
+///
+/// Rejects: the top-level field read as a key, and a key read out of the prompt.
+#[test]
+fn only_the_meta_member_is_a_key() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("key-carrier");
+    let (config, requests, _server) = endpoint::endpoint(vec![endpoint::answer(); 6], None);
+    let mut editor = Editor::on(&config.endpoint, &project);
+    let session = editor.session(&project);
+    let spelled = r#"{"_meta":{"bravebot/idempotencyKey":"k"}}"#;
+    let mut asked = false;
+    for extra in [
+        json!({"prompt": text("one"), "idempotencyKey": "k"}),
+        json!({"prompt": text("one"), "_meta": {"idempotencyKey": "k"}}),
+        json!({"prompt": text(spelled)}),
+    ] {
+        for _ in 0..2 {
+            let mut params = extra.clone();
+            params["sessionId"] = json!(session);
+            let id = editor.request("session/prompt", params);
+            if !std::mem::replace(&mut asked, true) {
+                editor.answer_next(selected("reject-once"));
+            }
+            let done = editor.response(id);
+            assert_eq!(done["result"], json!({"stopReason": "end_turn"}), "{done}");
+        }
+    }
+    assert_eq!(requests.try_iter().count(), 6);
+}
+
+/// ACP-26. A key is 1 to 64 ASCII letters, digits, `-` or `_`. Anything else in the member is
+/// refused before a question is put or a message id spent, and the refusal holds none of the prompt.
+///
+/// Rejects: an invalid key taken as no key, so that a client believes its prompt is guarded when it
+/// is not, and a key checked only once the prompt has been dispatched.
+#[test]
+fn a_key_that_is_not_one_is_refused_before_anything_is_done() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("key-invalid");
+    let (config, requests, _server) = endpoint::endpoint(vec![endpoint::answer(); 2], None);
+    let mut editor = Editor::on(&config.endpoint, &project);
+    let session = editor.session(&project);
+    for key in [
+        json!(""),
+        json!("a".repeat(65)),
+        json!("a b"),
+        json!("a.b"),
+        json!("é"),
+        json!(7),
+        json!(null),
+        json!(["k"]),
+    ] {
+        let params = keyed_params(&session, text("secret words"), &key);
+        let id = editor.request("session/prompt", params);
+        let refused = editor.response(id);
+        assert_eq!(refused["error"]["code"], -32602, "{key}: {refused}");
+        let said = refused["error"]["message"].as_str().unwrap();
+        assert!(said.contains("bravebot/idempotencyKey"), "{key}: {said}");
+        assert!(!said.contains("secret"), "{key}: {said}");
+    }
+    assert_eq!(editor.questions(), 0);
+    let longest = format!("aZ0-_{}", "a".repeat(59));
+    let id = editor.keyed(&session, "one", &longest);
+    editor.answer_next(selected("reject-once"));
+    let done = editor.response(id);
+    assert_eq!(done["result"], keyed_result("end_turn", "acp-1"), "{done}");
+    assert_eq!(requests.try_iter().count(), 1);
+}
+
+/// ACP-26. A prompt refused for its params is recorded under no key, and keys belong to the session
+/// that took them.
+///
+/// Rejects: a key recorded before the prompt is checked, and one record for every session.
+#[test]
+fn a_key_is_spent_only_by_a_prompt_its_session_took() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("key-scope");
+    let (config, requests, _server) = endpoint::endpoint(vec![endpoint::answer(); 3], None);
+    let mut editor = Editor::on(&config.endpoint, &project);
+    let sessions = [editor.session(&project), editor.session(&project)];
+    let audio = json!([{"type": "audio", "mimeType": "audio/wav", "data": ""}]);
+    let params = keyed_params(&sessions[0], audio, &json!("k1"));
+    let refused = editor.request("session/prompt", params);
+    assert_eq!(editor.response(refused)["error"]["code"], -32602);
+    for (session, words) in sessions.iter().zip(["one", "two"]) {
+        let id = editor.keyed(session, words, "k1");
+        editor.answer_next(selected("reject-once"));
+        let done = editor.response(id);
+        assert_eq!(done["result"], keyed_result("end_turn", "acp-1"), "{done}");
+    }
+    assert_eq!(requests.try_iter().count(), 2);
+}
+
+/// ACP-16, ACP-25: a form is not answered by a line that is not an answer, and the answer that
+/// follows is the one the planner is told.
+#[test]
+fn a_form_waits_past_a_line_that_is_not_an_answer() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let (mut editor, _session, prompt, requests, server) = asking(
+        "acp-form-envelope",
+        json!({"elicitation": {"form": {}}}),
+        cache_question(),
+    );
+    let asked = editor.until(|message| message["method"] == "elicitation/create");
+    let first = json!({"action": "accept", "content": {"q1": "0"}});
+    for line in [
+        json!({"id": asked["id"], "result": first}),
+        json!({"jsonrpc": "1.0", "id": asked["id"], "result": first}),
+        json!({"jsonrpc": "2.0", "id": asked["id"]}),
+    ] {
+        editor.send(line);
+    }
+    editor.send(json!({"jsonrpc": "2.0", "id": asked["id"],
+        "result": {"action": "accept", "content": {"q1": "1"}}}));
+    let done = editor.response(prompt);
+    server.join().unwrap();
+    assert_eq!(done["result"]["stopReason"], "end_turn", "{done}");
+    let sent: Vec<String> = requests.try_iter().collect();
+    assert!(
+        told(&sent[1]).ends_with("The user chose: Query"),
+        "{}",
+        told(&sent[1])
+    );
+}
+
+impl Editor {
+    /// The response to a `session/fork` of `session` into `cwd`, with `more` members besides.
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "each caller builds the value for this one call"
+    )]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn fork(&mut self, session: &str, cwd: &Path, more: Value) -> Value {
+        let mut params = json!({"sessionId": session, "cwd": cwd, "mcpServers": []});
+        for (name, value) in more.as_object().expect("members") {
+            params[name] = value.clone();
+        }
+        let id = self.request("session/fork", params);
+        self.response(id)
+    }
+
+    /// The id of a fork that has to be made.
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    fn forked(&mut self, session: &str, cwd: &Path, more: Value) -> String {
+        let response = self.fork(session, cwd, more);
+        response["result"]["sessionId"]
+            .as_str()
+            .unwrap_or_else(|| panic!("no fork was made: {response}"))
+            .to_string()
+    }
+
+    /// The response to `prompt`, allowing every question put before it, and those questions.
+    fn allowing_until(&mut self, prompt: u64) -> (Value, Vec<Value>) {
+        let mut questions = Vec::new();
+        loop {
+            let next = self.until(|message| {
+                message["method"] == "session/request_permission"
+                    || (message["id"] == json!(prompt) && message.get("method").is_none())
+            });
+            if next["method"] != "session/request_permission" {
+                return (next, questions);
+            }
+            self.send(json!({"jsonrpc": "2.0", "id": next["id"],
+                "result": {"outcome": selected("allow-once")}}));
+            questions.push(next);
+        }
+    }
+
+    /// The updates of `kind` sent for `session`.
+    fn of_session(&self, session: &str, kind: &str) -> Vec<&Value> {
+        self.seen
+            .iter()
+            .filter(|message| {
+                message["method"] == "session/update"
+                    && message["params"]["sessionId"] == session
+                    && message["params"]["update"]["sessionUpdate"] == kind
+            })
+            .collect()
+    }
+}
+
+/// The session records written for `project`, by file name.
+fn records(project: &Path) -> std::collections::BTreeMap<String, Vec<u8>> {
+    let store = bravebot_session::sessions::project_directory(project).unwrap();
+    std::fs::read_dir(store)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|kind| kind == "json"))
+        .map(|path| {
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            (name, std::fs::read(path).unwrap())
+        })
+        .collect()
+}
+
+/// ACP-28: a fork is a second session holding the source's whole conversation, so a turn on it
+/// sees what was said before, and a turn on the source afterwards sees nothing said on it. It
+/// replays nothing, answers what `session/new` answers, and writes a record of its own.
+///
+/// Rejects a fork that starts empty, one cut in front of the last prompt, one that writes into the
+/// source's record, and one that sends the history back as updates.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[test]
+fn a_fork_carries_the_conversation_and_leaves_the_source_as_it_was() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("fork-carries");
+    let (config, requests, server) = endpoint::endpoint(
+        vec![endpoint::answer(), endpoint::answer(), endpoint::answer()],
+        None,
+    );
+    let mut editor = Editor::on(&config.endpoint, &project);
+    let new = editor.request("session/new", json!({"cwd": project, "mcpServers": []}));
+    let new = editor.response(new)["result"].clone();
+    let source = new["sessionId"].as_str().expect("a session").to_string();
+    let prompt = editor.prompt(&source, text("apricot first"));
+    editor.allowing_until(prompt);
+    let before = records(&project);
+    assert_eq!(before.len(), 1, "{:?}", before.keys());
+
+    let reply = editor.fork(&source, &project, json!({}));
+    let reply = &reply["result"];
+    let fork = reply["sessionId"].as_str().expect("a fork").to_string();
+    assert_ne!(fork, source);
+    assert_eq!(reply["modes"]["currentModeId"], "ask", "{reply}");
+    assert_eq!(reply["configOptions"], new["configOptions"], "{reply}");
+
+    let prompt = editor.prompt(&fork, text("banana second"));
+    let (done, _) = editor.allowing_until(prompt);
+    assert_eq!(done["result"]["stopReason"], "end_turn", "{done}");
+    let after = records(&project);
+    assert_eq!(after.len(), 2, "{:?}", after.keys());
+    for (name, bytes) in &before {
+        assert_eq!(
+            after.get(name),
+            Some(bytes),
+            "the source's {name} was changed"
+        );
+    }
+    assert_eq!(editor.of_session(&fork, "agent_message_chunk").len(), 1);
+    assert_eq!(editor.of_session(&fork, "user_message_chunk").len(), 0);
+
+    let prompt = editor.prompt(&source, text("cherry third"));
+    editor.allowing_until(prompt);
+    server.join().unwrap();
+    let sent: Vec<String> = requests.try_iter().collect();
+    assert_eq!(sent.len(), 3);
+    assert!(
+        sent[1].contains("apricot first") && sent[1].contains("banana second"),
+        "{}",
+        sent[1]
+    );
+    assert!(
+        sent[2].contains("apricot first") && sent[2].contains("cherry third"),
+        "{}",
+        sent[2]
+    );
+    assert!(!sent[2].contains("banana second"), "{}", sent[2]);
+}
+
+/// ACP-28, ACP-5: a fork starts asking, whatever mode its source was in, and inherits the
+/// source's answer to the trust question, a refusal included, so the one question it puts is about
+/// the write.
+///
+/// Rejects a fork that is in its source's mode, which planning would refuse the write in; one
+/// asked about the folder again; and one that takes the refusal for a yes and writes unasked.
+#[test]
+fn a_fork_asks_whatever_its_sources_mode_and_keeps_a_refused_trust_answer() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("fork-mode");
+    let mut replies = vec![endpoint::answer()];
+    replies.extend(writing());
+    let (config, _requests, server) = endpoint::endpoint(replies, None);
+    let mut editor = Editor::on(&config.endpoint, &project);
+    let source = editor.session(&project);
+    let prompt = editor.prompt(&source, text("one"));
+    editor.answer_next(selected("reject-once"));
+    editor.response(prompt);
+    let mode = editor.request(
+        "session/set_mode",
+        json!({"sessionId": source, "modeId": "plan"}),
+    );
+    assert!(editor.response(mode)["result"].is_object());
+
+    let fork = editor.forked(&source, &project, json!({}));
+    let prompt = editor.prompt(&fork, text("write it"));
+    let (done, questions) = editor.allowing_until(prompt);
+    server.join().unwrap();
+    assert_eq!(done["result"]["stopReason"], "end_turn", "{done}");
+    assert_eq!(questions.len(), 1, "{questions:#?}");
+    assert_eq!(questions[0]["params"]["sessionId"], json!(fork));
+    assert!(
+        questions[0].to_string().contains("output.txt"),
+        "the fork was asked about something other than the write: {}",
+        questions[0]
+    );
+    assert!(project.join("output.txt").exists());
+}
+
+/// ACP-28, ACP-9: a fork that cannot be made is refused with invalid parameters and makes no
+/// session: an unknown source, one with no finished turn, a `cwd` that is not the source's
+/// directory or not a directory at all, a network path, a bad folder, and a source whose prompt is
+/// running. A link to the source's directory names that directory.
+///
+/// Rejects a fork that skips the directory check, one that compares the spellings, and one that
+/// makes the session before it looks: the fork that follows the refusals is the second session.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[test]
+fn a_fork_that_cannot_be_made_is_refused_and_makes_no_session() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("fork-refused");
+    let elsewhere = project.with_file_name("fork-refused-elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    let file = project.join("a-file");
+    std::fs::write(&file, "x").unwrap();
+    let (config, requests, server) =
+        endpoint::endpoint(vec![endpoint::answer(), "hold".to_string()], None);
+    let mut editor = Editor::on(&config.endpoint, &project);
+    let source = editor.session(&project);
+
+    let refused = |response: Value, why: &str| {
+        assert_eq!(response["error"]["code"], -32602, "{why}: {response}");
+        let message = response["error"]["message"].as_str().unwrap_or_default();
+        assert!(message.contains(why), "{why}: {response}");
+    };
+    refused(
+        editor.fork("nobody", &project, json!({})),
+        "unknown session",
+    );
+    refused(
+        editor.fork(&source, &project, json!({})),
+        "not been written down",
+    );
+
+    let prompt = editor.prompt(&source, text("one"));
+    editor.allowing_until(prompt);
+    requests.recv_timeout(endpoint::LIMIT).expect("a request");
+
+    refused(
+        editor.fork(&source, &elsewhere, json!({})),
+        "the directory of the session",
+    );
+    refused(
+        editor.fork(&source, Path::new("fork-refused"), json!({})),
+        "absolute path",
+    );
+    refused(editor.fork(&source, &file, json!({})), "is not a directory");
+    refused(
+        editor.fork(&source, &project.join("missing"), json!({})),
+        "is not a directory",
+    );
+    refused(
+        editor.fork(&source, Path::new("//server/share"), json!({})),
+        "`cwd` must not be a network path",
+    );
+    for (entry, why) in [
+        (json!(["beside"]), "absolute path"),
+        (json!([project.join("missing")]), "missing"),
+        (json!(["//server/share"]), "network or device path"),
+        (json!(elsewhere), "must be a list"),
+    ] {
+        refused(
+            editor.fork(&source, &project, json!({"additionalDirectories": entry})),
+            why,
+        );
+    }
+
+    let held = editor.prompt(&source, text("two"));
+    requests.recv_timeout(endpoint::LIMIT).expect("a request");
+    refused(editor.fork(&source, &project, json!({})), "already running");
+    editor.send(json!({"jsonrpc": "2.0", "method": "session/cancel",
+        "params": {"sessionId": source}}));
+    assert_eq!(editor.response(held)["result"]["stopReason"], "cancelled");
+
+    #[cfg(unix)]
+    let named = {
+        let link = project.with_file_name("fork-refused-link");
+        std::os::unix::fs::symlink(&project, &link).unwrap();
+        link
+    };
+    #[cfg(not(unix))]
+    let named = project.clone();
+    // Sessions are numbered as they are made, so a refusal that had made one would show here.
+    assert_eq!(editor.forked(&source, &named, json!({})), "s2");
+    // A fork no turn has run in has no record, so there is nothing of it to copy.
+    refused(
+        editor.fork("s2", &project, json!({})),
+        "not been written down",
+    );
+    assert_eq!(editor.forked(&source, &project, json!({})), "s3");
+    drop(server);
+}
+
+/// ACP-28, RUN-9: a command the person answered "Allow and remember" for in the source runs in a
+/// fork of it without being asked about again.
+///
+/// Rejects a fork that drops the source's remembered commands.
+#[cfg(unix)]
+#[test]
+fn a_fork_keeps_a_command_its_source_vouched_for() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("fork-remembered");
+    let listing = || endpoint::tool("run", json!({"command": "ls"}));
+    let (config, _requests, server) = endpoint::endpoint(
+        vec![
+            listing(),
+            endpoint::answer(),
+            listing(),
+            endpoint::answer(),
+            listing(),
+            endpoint::answer(),
+        ],
+        None,
+    );
+    let mut editor = Editor::on(&config.endpoint, &project);
+    let source = editor.session(&project);
+
+    let prompt = editor.prompt(&source, text("list"));
+    // The directory is left untrusted, and the command is remembered.
+    editor.answer_next(selected("reject-once"));
+    let asked = editor.answer_next(selected("allow-always"));
+    assert!(asked.to_string().contains("Allow and remember"), "{asked}");
+    editor.response(prompt);
+    let prompt = editor.prompt(&source, text("list again"));
+    let (done, questions) = editor.allowing_until(prompt);
+    assert_eq!(done["result"]["stopReason"], "end_turn", "{done}");
+    assert_eq!(
+        questions,
+        Vec::<Value>::new(),
+        "the source forgot the command"
+    );
+
+    let fork = editor.forked(&source, &project, json!({}));
+    let prompt = editor.prompt(&fork, text("list in the fork"));
+    let (done, questions) = editor.allowing_until(prompt);
+    server.join().unwrap();
+    assert_eq!(done["result"]["stopReason"], "end_turn", "{done}");
+    assert_eq!(
+        questions,
+        Vec::<Value>::new(),
+        "the fork forgot the command"
+    );
+}
+
+/// ACP-28, ACP-9: a fork opens the folders its own request lists, and none of the source's come by
+/// themselves.
+///
+/// Rejects a fork that carries the source's folders, which the first write would reach, and one
+/// that reads no list, which the second would not.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[test]
+fn a_fork_opens_only_the_folders_its_request_lists() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("fork-roots");
+    let beside = project.with_file_name("fork-roots-beside");
+    std::fs::create_dir_all(&beside).unwrap();
+    let beside = std::fs::canonicalize(&beside).unwrap();
+    let target = beside.join("output.txt");
+    let write = || {
+        [
+            endpoint::tool(
+                "write_file",
+                json!({"path": target.display().to_string(), "contents": "written"}),
+            ),
+            endpoint::answer(),
+        ]
+    };
+    let mut replies = vec![endpoint::answer()];
+    replies.extend(write());
+    replies.extend(write());
+    let (config, _requests, server) = endpoint::endpoint(replies, None);
+    let mut editor = Editor::on(&config.endpoint, &project);
+    let id = editor.request(
+        "session/new",
+        json!({"cwd": project, "mcpServers": [], "additionalDirectories": [beside]}),
+    );
+    let source = editor.response(id)["result"]["sessionId"]
+        .as_str()
+        .expect("a session")
+        .to_string();
+    let prompt = editor.prompt(&source, text("one"));
+    editor.allowing_until(prompt);
+
+    let without = editor.forked(&source, &project, json!({}));
+    let prompt = editor.prompt(&without, text("write it"));
+    let (done, _) = editor.allowing_until(prompt);
+    assert_eq!(done["result"]["stopReason"], "end_turn", "{done}");
+    assert!(!target.exists(), "the source's folder came with the fork");
+
+    let listing = editor.forked(
+        &source,
+        &project,
+        json!({"additionalDirectories": [beside]}),
+    );
+    let prompt = editor.prompt(&listing, text("write it"));
+    editor.allowing_until(prompt);
+    server.join().unwrap();
+    assert!(target.exists(), "the listed folder was not opened");
+}
+
+/// ACP-28, ACP-10, ACP-13: a fork's editor is told what a new session's is: the settings keys that
+/// were not read, before the first answer, and the commands it may run, once, after the reply.
+///
+/// Rejects a fork that forwards neither, and one that advertises the commands before the editor has
+/// the id they are for.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+#[test]
+fn a_fork_is_told_what_a_new_session_is_told() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("fork-told");
+    let (config, _requests, server) =
+        endpoint::endpoint(vec![endpoint::answer(), endpoint::answer()], None);
+    let mut editor = Editor::on_settings(
+        json!({
+            "model": "acp-test/test",
+            "statusLine": "a-command-nobody-prints",
+            "acp": {"slashCommands": true}
+        }),
+        &config.endpoint,
+        &project,
+    );
+    let source = editor.session(&project);
+    let prompt = editor.prompt(&source, text("one"));
+    editor.allowing_until(prompt);
+
+    let fork = editor.forked(&source, &project, json!({}));
+    let replied = editor
+        .seen
+        .iter()
+        .position(|message| message["result"]["sessionId"] == json!(fork))
+        .expect("the reply");
+    let advertises = |message: &Value| {
+        message["params"]["sessionId"] == json!(fork)
+            && message["params"]["update"]["sessionUpdate"] == "available_commands_update"
+    };
+    editor.until(advertises);
+    let advertised = editor.seen.iter().position(advertises).expect("sent");
+    assert!(replied < advertised, "{:#?}", editor.seen);
+
+    let prompt = editor.prompt(&fork, text("two"));
+    editor.allowing_until(prompt);
+    server.join().unwrap();
+    assert_eq!(
+        editor.of_session(&fork, "available_commands_update").len(),
+        1,
+        "{:#?}",
+        editor.seen
+    );
+    let told: Vec<&str> = editor
+        .of_session(&fork, "agent_message_chunk")
+        .iter()
+        .filter_map(|message| message["params"]["update"]["content"]["text"].as_str())
+        .collect();
+    let note = told.iter().position(|said| said.contains("statusLine in "));
+    let reply = told.iter().position(|said| *said == "done");
+    assert!(
+        note.is_some() && reply.is_some() && note < reply,
+        "{told:?}"
+    );
+}
+
+/// ACP-28, ACP-18, ACP-19: a fork goes by its source's title, told to the editor with the fork's
+/// first save, and is sent its own usage with no cost.
+///
+/// Rejects a fork titled after the prompt it was given, and one whose title is never sent.
+#[test]
+fn a_fork_is_titled_as_its_source_is_and_sends_its_own_usage() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("fork-titled");
+    let (config, _requests, server) =
+        endpoint::endpoint(vec![endpoint::answer(), endpoint::answer()], None);
+    let mut editor = Editor::on(&config.endpoint, &project);
+    let source = editor.session(&project);
+    let prompt = editor.prompt(&source, text("apricot title"));
+    editor.allowing_until(prompt);
+    let fork = editor.forked(&source, &project, json!({}));
+    let prompt = editor.prompt(&fork, text("banana second"));
+    editor.allowing_until(prompt);
+    server.join().unwrap();
+
+    let titles: Vec<&Value> = editor
+        .of_session(&fork, "session_info_update")
+        .iter()
+        .map(|message| &message["params"]["update"]["title"])
+        .collect();
+    assert_eq!(titles, [&json!("apricot title")], "{:#?}", editor.seen);
+    let usage = editor.of_session(&fork, "usage_update");
+    assert_eq!(usage.len(), 1, "{:#?}", editor.seen);
+    assert!(usage[0]["params"]["update"].get("cost").is_none());
+}
+
+/// ACP-9: `additionalDirectories` sent as `null`, which the schema reads as left out, opens a
+/// session.
+#[test]
+fn a_null_list_of_added_folders_is_one_left_out() {
+    if !test_profile::in_isolated_profile() {
+        return;
+    }
+    let project = project("null-folders");
+    let mut editor = watching(None);
+    initialize_with(&mut editor, json!({}));
+    let id = editor.request(
+        "session/new",
+        json!({"cwd": project, "mcpServers": [], "additionalDirectories": null}),
+    );
+    let answered = editor.response(id);
+    assert!(answered["result"]["sessionId"].is_string(), "{answered}");
 }

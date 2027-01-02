@@ -100,6 +100,26 @@ and waits up to 5 seconds, and the `google` check waits up to 20 seconds for the
 agent does not read the editor's other messages while it waits, so the editor sees no answer until the
 check ends.
 
+## What an editor is told about signing in
+
+An editor can ask whether signing in is needed, and is told again when that changes, whichever of
+`bravebot acp` and `bravebot-acp` it starts. The answer is about your default model, under your own
+settings or the file `--settings` names:
+
+- **authenticated**: what serves the model is signed in.
+- **unauthenticated**: it is not, or the sign-in has lapsed.
+- **not_required**: the model needs no sign-in, such as a local server with no key, or a Brave
+  model with no premium key, where a prompt goes to the free service.
+- **unknown**: it could not be told, for example because the AWS CLI did not answer.
+
+With it comes a list of the ways that are signed in, by name, saying which one serves the default
+model. It holds no key, token, expiry, account or profile name, address or model name.
+
+A change you make elsewhere, such as `bravebot auth login` in a terminal, reaches an idle editor in
+about 10 seconds. An AWS or Google Cloud session is asked about once a minute, so one that lapses
+can take that long. Nothing is checked until the editor first asks. From then, while it stays
+connected, `aws` or `gcloud` runs once a minute where your settings use them.
+
 ## Crash reports
 
 Both programs send a crash report to Brave the next time they start after a panic, unless you turned
@@ -162,10 +182,45 @@ does not stop a command. Other words stay text for the model: `/statuses`, `/mod
 command word that is not at the start of the first text block. A command sent while a prompt is
 running is refused as a second prompt is. Bypass stays unreachable from the editor.
 
+## Sending a prompt again
+
+An editor that lost the answer to a prompt can send it again without running it twice, if it put
+an idempotency key on the prompt: `_meta["bravebot/idempotencyKey"]` in the `session/prompt`
+parameters, holding 1 to 64 ASCII letters, digits, `-` or `_`, such as a UUID. The editor uses a new
+key for each prompt you send, and the same key only to send that prompt again. Brave Bot says it
+reads keys with `agentCapabilities._meta["bravebot/promptIdempotency"]` in its answer to
+`initialize`.
+
+Sent again while the turn runs, the prompt waits and both requests get the turn's answer. Sent again
+afterwards, it gets the same answer at once, with the same `_meta["bravebot/messageId"]`. Neither
+runs a turn, asks a question or repeats the conversation's messages. A prompt you stopped, or one
+that failed, stays that way: to ask for the work again, send it with a new key. The same key with a
+different prompt is refused.
+
+Keys are kept while the program runs, up to 4096 in a session. After that a new key is refused and
+you need a new session. Closing the editor ends the program and forgets them. The top-level
+`idempotencyKey` of protocol version 2 is not read, since Brave Bot speaks version 1.
+
+## Forking a session
+
+An editor that shows a fork action can branch a conversation to try another approach. Brave Bot
+says it can with `agentCapabilities.sessionCapabilities.fork`, and the editor asks with
+`session/fork`. The new session holds the whole conversation of the one it came from, under the same
+title, and what you say in either is not seen by the other. The editor is not sent the earlier
+messages again.
+
+The fork starts in `ask` mode, whatever mode the first session is in, with your answer to the trust
+question for the directory and the commands you told it to remember. It does not take the model or
+effort level you picked, an approval of a secret file, or the other workspace roots unless the editor
+lists them again. Its spend starts at nothing.
+
+You can fork a session this editor connection has open, once it has finished a prompt and while none
+is running, in the same directory. The fork is saved with its first prompt.
+
 ## Several workspace roots
 
 Where the editor has more than one workspace root, it sends one as the session's directory and
-the rest in `session/new`'s `additionalDirectories`. Each of those is opened the same way
+the rest in `session/new`'s, or `session/fork`'s, `additionalDirectories`. Each of those is opened the same way
 `--add-dir` opens one on the command line: reachable for the session, but nothing in it is
 vouched for, so a write there is still asked about as any write outside the session's directory
 is. An entry that is not an absolute path to a directory that exists refuses the whole session
@@ -180,6 +235,11 @@ before you answer. After that, each write, command or fetch that the terminal wo
 permission request in the editor with the same details. Only choosing an allow option approves.
 Closing the request, an error, or no answer refuses it, and stopping the prompt refuses what is
 waiting. A planner's own question is never shown as an approval.
+
+An editor that cancels the prompt request itself, with ACP's `$/cancel_request` and that request's
+id, stops the prompt as stopping it does: the turn ends, whatever was waiting is refused, and the
+prompt is reported as cancelled. An editor that stops waiting and sends neither leaves the turn
+running.
 
 Where the editor says it can show forms (it advertises `elicitation.form` when it starts), a question the
 planner asks you with `ask_user` is put as one form: a field for each question, a list to pick

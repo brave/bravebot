@@ -3696,6 +3696,14 @@ impl Handle {
         self.voice = lines;
     }
 
+    /// Where the checkouts this session lists but could not place are. A fork is given neither them
+    /// nor the rules copied for them (CHECKOUT-16).
+    pub fn unplaced_checkouts(&self) -> impl Iterator<Item = &Path> {
+        self.unplaced
+            .iter()
+            .map(|held| Path::new(held.path.as_str()))
+    }
+
     /// The voice lines held for this session, oldest first.
     pub fn voice(&self) -> &[VoiceLine] {
         &self.voice

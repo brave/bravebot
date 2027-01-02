@@ -38,6 +38,12 @@ fn main() {
     // programs this one starts, and each directory a session here opens is added to that record
     // for the next. Before a program is looked up. See SANDBOX-30.
     bravebot_agent::stage_record::load();
+    // Also the directory this process runs in and the checkout holding it, since the sign-in check
+    // starts `aws` and `gcloud` before any session has named a directory (ACP-27). Before the record
+    // is followed, so this is held in memory and not appended, as `bravebot acp` holds it.
+    if let Ok(cwd) = std::env::current_dir() {
+        bravebot_sandbox::programs::keep_out_with_checkout(&cwd);
+    }
     bravebot_agent::stage_record::follow();
 
     // Not a security decision. The only argument is `--settings <path>`, which names a settings

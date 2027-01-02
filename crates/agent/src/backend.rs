@@ -1912,6 +1912,11 @@ impl<'a> Backend<'a> {
         bravebot_bedrock::credentials::session(profile)
     }
 
+    /// [`Backend::session_of`] asked of the AWS CLI now, and not answered from a kept export.
+    pub fn session_now_of(profile: Option<&str>) -> Result<(), CredentialError> {
+        bravebot_bedrock::credentials::session_now(profile)
+    }
+
     /// Whether the name a request carries and the name its reply reports are from the same roster.
     ///
     /// True for the aichat endpoint, which lists concrete models and answers with one of them, so a

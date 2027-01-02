@@ -440,6 +440,13 @@ pub fn session(profile: Option<&str>) -> Result<(), CredentialError> {
     })
 }
 
+/// [`session`] asked of the CLI now, dropping any kept answer first: for a server that outlives a
+/// sign-out made outside it, which a report from a new process would see.
+pub fn session_now(profile: Option<&str>) -> Result<(), CredentialError> {
+    known_good().forget(profile);
+    session(profile)
+}
+
 /// One export, or none while a kept answer holds, and the good answer kept.
 fn checked(profile: Option<&str>) -> Result<(), CredentialError> {
     if known_good().holds(profile, now()) {

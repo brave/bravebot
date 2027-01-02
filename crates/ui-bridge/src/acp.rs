@@ -6,13 +6,17 @@
 //! turn engine, the trust map and every prompt are the ones the desktop window uses. This module
 //! owns no decision of its own, and no model output or tool result is ever read as a protocol
 //! message: everything leaving here is built with `json!` from fields the bridge sent, as a string
-//! value, and everything arriving is a line the editor wrote.
+//! value, and everything arriving is a line the editor wrote, which [`crate::acp_envelope`] reads
+//! before any handler does.
 //!
 //! Nothing here reads stdin, writes stdout or ends the process. The transport hands lines to
 //! [`Acp::handle_line`] and supplies a writer and a waker, which is what keeps this file under the
 //! crate's rule about the standard streams.
 
+use crate::acp_envelope::{self, Call, Line, Notice};
 use crate::acp_form::Field;
+use crate::acp_keys::{self, Earlier, Outcome, Prompts};
+use crate::acp_status::{self, Intervals, Snapshot};
 use crate::bridge::Bridge;
 use crate::protocol::{Event, Request};
 use bravebot_agent::diff::Change;
@@ -21,15 +25,19 @@ use bravebot_session::store::Effort;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, mpsc};
+use std::time::{Duration, Instant};
 
 /// Where a line of output goes. Called with the shared state locked, so it must not call back in.
 pub type Writer = Box<dyn FnMut(Value) + Send>;
 
+/// How long the end of a connection waits for an `auth/status` still being read. Enough for what is
+/// read from files, and far under what an AWS or Google Cloud CLI that does not answer takes.
+const STATUS_AT_END: Duration = Duration::from_secs(1);
+
 const INVALID_PARAMS: i64 = -32602;
 /// The code ACP gives an error that says the person has to authenticate first.
 const AUTH_REQUIRED: i64 = -32000;
-const METHOD_NOT_FOUND: i64 = -32601;
 const INTERNAL: i64 = -32603;
 const PARSE: i64 = -32700;
 
@@ -123,6 +131,8 @@ struct Session {
     next_compaction: u64,
     /// How many prompts this session has sent, which names the next one's `messageId`.
     sent: u64,
+    /// The prompts sent with an idempotency key, and how each ended (ACP-26).
+    keys: Prompts,
     /// What to tell the editor before the first prompt's answer: the file `--settings` named is read
     /// as a checkout's file (#2599), and each key the settings dropped or combined (BACKEND-36,
     /// RETRIEVE-23). Said once, because the editor does not know the session id until `session/new`
@@ -222,6 +232,45 @@ struct Shared {
     /// Whether the client advertised `elicitation.form` in `initialize`, which is whether the
     /// planner's own questions are put to it as forms (ACP-16). Nothing is assumed before then.
     forms: bool,
+    /// The last snapshot of the sign-ins the editor was answered or sent, or the first one read
+    /// where it has had neither (ACP-27). It is the connection's, and no session's.
+    status: Option<Snapshot>,
+    /// The ids of the `auth/status` requests waiting for a reading.
+    status_asked: Vec<Value>,
+    /// The editor has gone, so nothing more about the sign-ins is sent.
+    gone: bool,
+}
+
+impl acp_status::Connection for Arc<Mutex<Shared>> {
+    fn waiting(&self) -> usize {
+        self.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .status_asked
+            .len()
+    }
+
+    fn publish(&self, snapshot: Snapshot, answering: usize) -> bool {
+        let mut shared = self
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if shared.gone {
+            return false;
+        }
+        if answering > 0 {
+            let ids: Vec<Value> = shared.status_asked.drain(..answering).collect();
+            for id in ids {
+                shared.reply(id, Ok(snapshot.wire()));
+            }
+        } else if shared.status.as_ref().is_some_and(|held| *held != snapshot) {
+            shared.send(json!({
+                "jsonrpc": "2.0",
+                "method": "auth/status_update",
+                "params": snapshot.wire(),
+            }));
+        }
+        shared.status = Some(snapshot);
+        true
+    }
 }
 
 impl Shared {
@@ -307,6 +356,13 @@ impl Shared {
         }
     }
 
+    fn reply_outcome(&mut self, id: Value, outcome: Outcome) {
+        match outcome {
+            Ok(result) => self.reply(id, Ok(result)),
+            Err((code, message, data)) => self.reply_error(id, code, message, data),
+        }
+    }
+
     /// An error reply, with the `data` member where there is one to send.
     fn reply_error(&mut self, id: Value, code: i64, message: String, data: Option<Value>) {
         let mut error = json!({ "code": code });
@@ -364,6 +420,10 @@ pub struct Acp {
     /// The sign-in ways the launcher can run, which `initialize` offers as authentication methods
     /// and `authenticate` accepts (ACP-15). None for a launcher that has no entry point for them.
     sign_in: Vec<Way>,
+    /// Wakes the thread that reads the sign-ins (ACP-27), once `initialize` or `auth/status` has
+    /// started it. Dropped with this server, which ends it.
+    status_wake: Option<mpsc::Sender<()>>,
+    status_intervals: Intervals,
 }
 
 impl Acp {
@@ -386,6 +446,9 @@ impl Acp {
             wants_notices: false,
             wants_agents: false,
             forms: false,
+            status: None,
+            status_asked: Vec::new(),
+            gone: false,
         }));
         // A home-only key: no checkout's file is read for it, so no project is passed.
         let slash_commands = crate::settings::layers(None, settings.as_deref()).slash_commands();
@@ -404,7 +467,35 @@ impl Acp {
             slash_commands,
             settings: named_settings,
             sign_in: Vec::new(),
+            status_wake: None,
+            status_intervals: Intervals::default(),
         }
+    }
+
+    /// Read the sign-ins this often rather than at the usual periods (ACP-27): `local` for what
+    /// is read without running a program, `cli` for asking the AWS and Google Cloud CLIs. For
+    /// tests, which cannot wait the usual ten seconds.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn checking_sign_ins_every(mut self, local: Duration, cli: Duration) -> Self {
+        self.status_intervals = Intervals { local, cli };
+        self
+    }
+
+    /// Start the thread that reads the sign-ins, or wake the one that is running.
+    fn watch_sign_ins(&mut self) {
+        if let Some(wake) = &self.status_wake {
+            // The thread ends only with this server, so there is always somebody to wake.
+            #[expect(clippy::let_underscore_must_use, reason = "the send cannot fail here")]
+            let _ = wake.send(());
+            return;
+        }
+        let (wake, woken) = mpsc::channel();
+        let shared = Arc::clone(&self.shared);
+        let settings = self.settings.clone();
+        let intervals = self.status_intervals;
+        std::thread::spawn(move || acp_status::watch(settings, intervals, &woken, &shared));
+        self.status_wake = Some(wake);
     }
 
     /// Offer `ways` as authentication methods. Only a launcher whose own command runs
@@ -418,6 +509,19 @@ impl Acp {
     /// The editor has gone: close every session and wait up to `limit` for the work still running
     /// for them, a `session-ended` hook included. Returns whether it had all ended.
     pub fn finish(&mut self, limit: std::time::Duration) -> bool {
+        // A CLI still being asked about a sign-in is not waited for (ACP-27).
+        let until = Instant::now() + STATUS_AT_END.min(limit);
+        while !self.lock().status_asked.is_empty() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        {
+            let mut shared = self.lock();
+            for id in std::mem::take(&mut shared.status_asked) {
+                shared.reply(id, Ok(Snapshot::unread().wire()));
+            }
+            shared.gone = true;
+        }
+        self.status_wake = None;
         self.bridge.shut_down(limit)
     }
 
@@ -450,37 +554,39 @@ impl Acp {
                 .reply(Value::Null, Err((PARSE, "not JSON".into())));
             return;
         };
-        match (
-            message.get("method").and_then(Value::as_str),
-            message.get("id"),
-        ) {
-            (Some(method), Some(id)) => {
-                let params = message.get("params").cloned().unwrap_or(Value::Null);
-                self.request(id.clone(), method, params);
+        // What the line is, and which handler it may reach, is settled here and nowhere else
+        // (ACP-25).
+        match acp_envelope::read(&message) {
+            Line::Request { id, call, params } => self.request(id, call, params),
+            Line::Notification { notice, params } => self.notification(notice, &params),
+            Line::Answer => self.answer(&message),
+            Line::Refused { id, code, message } => {
+                self.lock().reply_error(id, code, message, None);
             }
-            (Some(method), None) => {
-                let params = message.get("params").cloned().unwrap_or(Value::Null);
-                self.notification(method, &params);
-            }
-            (None, Some(_)) => self.answer(&message),
-            (None, None) => {}
+            Line::Ignored => {}
         }
         self.drain();
     }
 
-    fn request(&mut self, id: Value, method: &str, params: Value) {
-        let outcome = match method {
-            "initialize" => Ok(self.initialize(&params)),
-            "authenticate" => self.authenticate(&params),
-            "session/new" => self.new_session(&params),
-            "session/set_mode" => self.set_mode(&params),
-            "session/set_config_option" => self.set_config_option(&params),
-            "session/prompt" => {
+    fn request(&mut self, id: Value, call: Call, params: Value) {
+        let outcome = match call {
+            Call::Initialize => Ok(self.initialize(&params)),
+            Call::Authenticate => self.authenticate(&params),
+            Call::AuthStatus => {
+                // Answered by the thread that reads the sign-ins, once it has read them.
+                self.lock().status_asked.push(id);
+                self.watch_sign_ins();
+                return;
+            }
+            Call::NewSession => self.new_session(&params),
+            Call::ForkSession => self.fork_session(&params),
+            Call::SetMode => self.set_mode(&params),
+            Call::SetConfigOption => self.set_config_option(&params),
+            Call::Prompt => {
                 // Answered when the turn ends, or here if it cannot start.
                 self.prompt(id, &params);
                 return;
             }
-            other => Err((METHOD_NOT_FOUND, format!("unknown method `{other}`"))),
         };
         // The editor learns a session's id from this reply, so the list follows it, once for the
         // session and only with the setting on (ACP-13).
@@ -488,7 +594,7 @@ impl Acp {
             .as_ref()
             .ok()
             .and_then(|result| result["sessionId"].as_str())
-            .filter(|_| method == "session/new" && self.slash_commands)
+            .filter(|_| matches!(call, Call::NewSession | Call::ForkSession) && self.slash_commands)
             .map(str::to_string);
         let mut shared = self.lock();
         shared.reply(id, outcome);
@@ -500,6 +606,12 @@ impl Acp {
                     "availableCommands": available_commands(),
                 }),
             );
+        }
+        drop(shared);
+        // A sign-in just run is read without waiting for the next one. Nothing is read, and no
+        // CLI started, for an editor that has not sent `auth/status` (ACP-27).
+        if call == Call::Authenticate && self.status_wake.is_some() {
+            self.watch_sign_ins();
         }
     }
 
@@ -531,13 +643,40 @@ impl Acp {
         }
     }
 
-    fn notification(&mut self, method: &str, params: &Value) {
-        if method != "session/cancel" {
-            return;
+    fn notification(&mut self, notice: Notice, params: &Value) {
+        match notice {
+            Notice::Cancel => {
+                if let Some(session) = params.get("sessionId").and_then(Value::as_str) {
+                    self.stop(session);
+                }
+            }
+            Notice::CancelRequest => self.cancel_request(params),
         }
-        let Some(session) = params.get("sessionId").and_then(Value::as_str) else {
+    }
+
+    /// `$/cancel_request` (ACP-24): stop every session whose waiting `session/prompt`, or a retry
+    /// of it (ACP-26), has this id.
+    /// Ids are compared as JSON values, so `3` and `"3"` are two ids, and a missing `requestId` is
+    /// not `null`. The questions this side asks are numbered apart from the editor's requests, so
+    /// their ids are not looked at.
+    fn cancel_request(&mut self, params: &Value) {
+        let Some(id) = params.get("requestId") else {
             return;
         };
+        let named: Vec<String> = self
+            .lock()
+            .sessions
+            .iter()
+            .filter(|(_, held)| held.prompt.as_ref() == Some(id) || held.keys.waiting(id))
+            .map(|(session, _)| session.clone())
+            .collect();
+        for session in named {
+            self.stop(&session);
+        }
+    }
+
+    /// Stop what `session` is doing, which ends a prompt waiting on it as `cancelled` (ACP-4).
+    fn stop(&mut self, session: &str) {
         let waiting_on_trust = {
             let mut shared = self.lock();
             let Some(held) = shared.sessions.get_mut(session) else {
@@ -588,72 +727,56 @@ impl Acp {
     }
 
     fn new_session(&mut self, params: &Value) -> Result<Value, (i64, String)> {
-        let named = params.get("cwd").and_then(Value::as_str);
-        // On Windows a share is an absolute path, and asking the file system about one connects
-        // to its host, so it is refused from its text before anything is asked.
-        if named.is_some_and(bravebot_filetype::network_path::is_network_path) {
-            return Err((
-                INVALID_PARAMS,
-                "`cwd` must not be a network path".to_string(),
-            ));
-        }
-        let cwd = named
-            .filter(|cwd| Path::new(cwd).is_absolute())
-            .ok_or((INVALID_PARAMS, "`cwd` must be an absolute path".to_string()))?;
+        let cwd = cwd_of(params)?;
         let mut session_params = json!({ "directory": cwd });
-        // Opened the way `--add-dir` opens one (ACP-9): reachable, and vouched for by nobody. An
-        // editor's own workspace roots, never a file in the checkout, so there is nothing here to
-        // read before the list is passed on. An entry that is not an absolute path to an existing
-        // directory is refused, as a link `session/new` cannot carry is (ACP-2).
-        if let Some(listed) = params.get("additionalDirectories") {
-            let directories = listed
-                .as_array()
-                .ok_or((
-                    INVALID_PARAMS,
-                    "`additionalDirectories` must be a list of strings".to_string(),
-                ))?
-                .iter()
-                .map(|entry| {
-                    let not_absolute = || {
-                        (
-                            INVALID_PARAMS,
-                            "every entry of `additionalDirectories` must be an absolute path"
-                                .to_string(),
-                        )
-                    };
-                    let path = entry.as_str().ok_or_else(not_absolute)?;
-                    // From the text, before the file system is asked, by the policy a settings
-                    // file's names are held to: this machine's own share is refused with the rest,
-                    // since what an editor sends is not a name a person typed here (ACP-9,
-                    // TRUST-18). The workspace decides, and this only words it as invalid params.
-                    if let Err(refused) =
-                        bravebot_agent::workspace::refuse_network_path_from_settings(path)
-                    {
-                        return Err((
-                            INVALID_PARAMS,
-                            format!(
-                                "an entry of `additionalDirectories` was refused: {}",
-                                refused.describe(path)
-                            ),
-                        ));
-                    }
-                    if !Path::new(path).is_absolute() {
-                        return Err(not_absolute());
-                    }
-                    Ok(path.to_string())
-                })
-                .collect::<Result<Vec<_>, _>>()?;
+        if let Some(directories) = additional_directories(params)? {
             session_params["directories"] = json!(directories);
         }
         // Servers the editor lists are not started: a server is declared in a person's own
         // directory and asked about before it starts, and an editor's list is neither.
         let made = self.call("session.new", session_params).map_err(failed)?;
+        Ok(self.held_session(cwd, &made))
+    }
+
+    /// `session/fork` (ACP-28): a second session holding the conversation of one open here. The
+    /// folders it opens beside `cwd` are the ones this request lists, and none of the source's
+    /// come by themselves.
+    fn fork_session(&mut self, params: &Value) -> Result<Value, (i64, String)> {
+        let source = params
+            .get("sessionId")
+            .and_then(Value::as_str)
+            .ok_or((INVALID_PARAMS, "`sessionId` is required".to_string()))?;
+        let cwd = cwd_of(params)?;
+        let directories = additional_directories(params)?.unwrap_or_default();
+        match self.lock().sessions.get(source) {
+            None => return Err((INVALID_PARAMS, "unknown session".to_string())),
+            Some(held) if held.prompt.is_some() => {
+                return Err((INVALID_PARAMS, "a prompt is already running".to_string()));
+            }
+            Some(_) => {}
+        }
+        // Not a method of the bridge's protocol, which names where to cut and takes no folders.
+        let made = self
+            .bridge
+            .fork_whole(source, cwd, directories)
+            // A turn the adapter has stopped waiting for can still be ending (ACP-24), which is
+            // the editor asking too soon rather than a fault here.
+            .map_err(|failure| match failure.code {
+                crate::protocol::ErrorCode::TurnInFlight => (INVALID_PARAMS, failure.message),
+                _ => failed(failure),
+            })?;
+        Ok(self.held_session(cwd, &made))
+    }
+
+    /// Hold what the adapter keeps for the session the bridge has just made in `cwd`, and say what
+    /// the editor is told of it. It starts asking, with nothing sent and nothing pending.
+    fn held_session(&mut self, cwd: &str, made: &Value) -> Value {
         let handle = made["session"].as_str().unwrap_or_default().to_string();
         // The bridge opens the session asking, where the person's own settings would open a
         // window's in auto (AUTO-1). An editor's modes are asking, accepting edits and planning, the
         // editor is the person who answers its questions (ACP-5), and it is not offered auto to move
         // back to.
-        let opening_notes = opening_notes_of(&made);
+        let opening_notes = opening_notes_of(made);
         // The models the person's roster offers for this directory, which are the values the
         // `model` option takes (ACP-14). Asked of the services the model picker asks, so a person
         // sees the same list in an editor as in a window. A roster that could not be read leaves
@@ -690,11 +813,11 @@ impl Acp {
         };
         let options = held.config_options();
         shared.sessions.insert(handle.clone(), held);
-        Ok(json!({
+        json!({
             "sessionId": handle,
             "modes": modes("ask"),
             "configOptions": options,
-        }))
+        })
     }
 
     fn set_mode(&mut self, params: &Value) -> Result<Value, (i64, String)> {
@@ -802,8 +925,10 @@ impl Acp {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_string();
-        let turn = match turn_params(&session, params.get("prompt")) {
-            Ok(turn) => turn,
+        let read = idempotency_key(params)
+            .and_then(|key| turn_params(&session, params.get("prompt")).map(|turn| (key, turn)));
+        let (key, turn) = match read {
+            Ok(read) => read,
             Err(message) => {
                 self.lock().reply(id, Err((INVALID_PARAMS, message)));
                 return;
@@ -815,6 +940,22 @@ impl Acp {
                 shared.reply(id, Err((INVALID_PARAMS, "unknown session".into())));
                 return;
             };
+            // A retry is settled before the running prompt is looked at, and before anything of
+            // the session is touched (ACP-26).
+            if let Some(key) = &key {
+                match held.keys.earlier(key, &params["prompt"], &id) {
+                    Earlier::New => {}
+                    Earlier::Waiting => return,
+                    Earlier::Answered(outcome) => {
+                        shared.reply_outcome(id, outcome);
+                        return;
+                    }
+                    Earlier::Refused(message) => {
+                        shared.reply(id, Err((INVALID_PARAMS, message)));
+                        return;
+                    }
+                }
+            }
             if held.prompt.is_some() {
                 shared.reply(
                     id,
@@ -836,8 +977,12 @@ impl Acp {
             // A new id for each prompt, made before a trust question can hold the turn back, so
             // the turn that question releases is sent under it too.
             held.sent += 1;
+            let message_id = format!("acp-{}", held.sent);
             if let Work::Turn(turn) = &mut work {
-                turn["messageId"] = json!(format!("acp-{}", held.sent));
+                turn["messageId"] = json!(message_id);
+            }
+            if let Some(key) = key {
+                held.keys.record(key, &params["prompt"], message_id);
             }
             let directory = held.directory.clone();
             for note in std::mem::take(&mut held.opening_notes) {
@@ -933,12 +1078,8 @@ impl Acp {
         let Err(failure) = self.call("turn.send", turn) else {
             return;
         };
-        let mut shared = self.lock();
-        if let Some(held) = shared.sessions.get_mut(session)
-            && let Some(id) = held.prompt.take()
-        {
-            shared.reply(id, Err(failed(failure)));
-        }
+        let (code, message) = failed(failure);
+        end_prompt(&mut self.lock(), session, Err((code, message, None)));
     }
 
     /// The editor's answer to a question this side put.
@@ -1004,8 +1145,12 @@ impl Acp {
 /// The option the editor selected, if it selected one that approves.
 ///
 /// Anything else is a refusal: no outcome, a cancelled one, an error from a client that cannot
-/// answer, an option this side never offered, or a selection of the refusing option.
+/// answer, even beside a `result` that approves, an option this side never offered, or a selection
+/// of the refusing option.
 fn chosen(message: &Value) -> Option<&'static str> {
+    if message.get("error").is_some() {
+        return None;
+    }
     let outcome = message.get("result")?.get("outcome")?;
     if outcome.get("outcome")?.as_str()? != "selected" {
         return None;
@@ -1036,7 +1181,9 @@ fn initialized(params: &Value, sign_in: &[Way]) -> Value {
             "loadSession": false,
             "promptCapabilities": { "image": true, "audio": false, "embeddedContext": false },
             "mcpCapabilities": { "http": false, "sse": false },
-            "sessionCapabilities": { "additionalDirectories": {} },
+            "sessionCapabilities": { "additionalDirectories": {}, "fork": {} },
+            "auth": { "status": {} },
+            "_meta": { "bravebot/promptIdempotency": true },
         },
         "agentInfo": {
             "name": "bravebot",
@@ -1047,7 +1194,76 @@ fn initialized(params: &Value, sign_in: &[Way]) -> Value {
     })
 }
 
-/// What a new session says at its first prompt, from the reply to `session.new`: the settings
+/// The `cwd` of a request that opens a session: absolute, and refused from its text where it is a
+/// network path.
+fn cwd_of(params: &Value) -> Result<&str, (i64, String)> {
+    let named = params.get("cwd").and_then(Value::as_str);
+    // On Windows a share is an absolute path, and asking the file system about one connects
+    // to its host, so it is refused from its text before anything is asked.
+    if named.is_some_and(bravebot_filetype::network_path::is_network_path) {
+        return Err((
+            INVALID_PARAMS,
+            "`cwd` must not be a network path".to_string(),
+        ));
+    }
+    named
+        .filter(|cwd| Path::new(cwd).is_absolute())
+        .ok_or((INVALID_PARAMS, "`cwd` must be an absolute path".to_string()))
+}
+
+/// The `additionalDirectories` a request lists, if it lists any.
+///
+/// Opened the way `--add-dir` opens one (ACP-9): reachable, and vouched for by nobody. An
+/// editor's own workspace roots, never a file in the checkout, so there is nothing here to
+/// read before the list is passed on. An entry that is not an absolute path to an existing
+/// directory is refused, as a link `session/new` cannot carry is (ACP-2).
+fn additional_directories(params: &Value) -> Result<Option<Vec<String>>, (i64, String)> {
+    // The schema reads `null` as the list left out.
+    let Some(listed) = params
+        .get("additionalDirectories")
+        .filter(|listed| !listed.is_null())
+    else {
+        return Ok(None);
+    };
+    listed
+        .as_array()
+        .ok_or((
+            INVALID_PARAMS,
+            "`additionalDirectories` must be a list of strings".to_string(),
+        ))?
+        .iter()
+        .map(|entry| {
+            let not_absolute = || {
+                (
+                    INVALID_PARAMS,
+                    "every entry of `additionalDirectories` must be an absolute path".to_string(),
+                )
+            };
+            let path = entry.as_str().ok_or_else(not_absolute)?;
+            // From the text, before the file system is asked, by the policy a settings
+            // file's names are held to: this machine's own share is refused with the rest,
+            // since what an editor sends is not a name a person typed here (ACP-9,
+            // TRUST-18). The workspace decides, and this only words it as invalid params.
+            if let Err(refused) = bravebot_agent::workspace::refuse_network_path_from_settings(path)
+            {
+                return Err((
+                    INVALID_PARAMS,
+                    format!(
+                        "an entry of `additionalDirectories` was refused: {}",
+                        refused.describe(path)
+                    ),
+                ));
+            }
+            if !Path::new(path).is_absolute() {
+                return Err(not_absolute());
+            }
+            Ok(path.to_string())
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .map(Some)
+}
+
+/// What a new session says at its first prompt, from the reply to `session.new` or a fork's: the settings
 /// rules the session opened under, and, for a session that opened with quarantine off, the notice
 /// that says so. The value is the bridge's boolean, read from the home setting when the session
 /// opened.
@@ -1553,6 +1769,21 @@ fn turn_params(session: &str, blocks: Option<&Value>) -> Result<Value, String> {
     }))
 }
 
+/// The key a `session/prompt` carries in its `_meta` (ACP-26), if it carries one. No other member
+/// is read for one, a top-level `idempotencyKey` included, and nothing in the prompt is.
+fn idempotency_key(params: &Value) -> Result<Option<String>, String> {
+    let Some(value) = params.get("_meta").and_then(|meta| meta.get(acp_keys::KEY)) else {
+        return Ok(None);
+    };
+    crate::wire::message_id(Some(value)).map(Some).map_err(|_| {
+        format!(
+            "`_meta[\"{}\"]` must be 1 to {} ASCII letters, digits, `-` or `_`",
+            acp_keys::KEY,
+            crate::wire::MESSAGE_ID_LENGTH
+        )
+    })
+}
+
 /// The local path a `file:` URI names.
 fn path_of(uri: &str) -> Option<String> {
     let rest = uri.strip_prefix("file://")?;
@@ -1602,8 +1833,21 @@ fn finish(shared: &mut Shared, session: &str, reason: &str) {
     held.spawners.clear();
     // A prompt the editor asked to stop ends as stopped, whichever way its turn ended.
     let reason = if held.cancelled { "cancelled" } else { reason };
-    if let Some(id) = held.prompt.take() {
-        shared.reply(id, Ok(json!({ "stopReason": reason })));
+    end_prompt(shared, session, Ok(json!({ "stopReason": reason })));
+}
+
+/// Answer the prompt waiting on `session`, if one is, and every retry of it (ACP-26). Every end of
+/// a prompt comes through here, so a keyed one is recorded however it ended.
+fn end_prompt(shared: &mut Shared, session: &str, outcome: Outcome) {
+    let Some(held) = shared.sessions.get_mut(session) else {
+        return;
+    };
+    let Some(id) = held.prompt.take() else {
+        return;
+    };
+    let (outcome, retries) = held.keys.end(outcome);
+    for id in std::iter::once(id).chain(retries) {
+        shared.reply_outcome(id, outcome.clone());
     }
 }
 
@@ -1956,10 +2200,8 @@ fn on_event(shared: &Arc<Mutex<Shared>>, event: Event) {
             };
             held.tools.clear();
             held.spawners.clear();
-            if let Some(id) = held.prompt.take() {
-                let (code, data) = failure_error(data);
-                shared.reply_error(id, code, message, data);
-            }
+            let (code, data) = failure_error(data);
+            end_prompt(&mut shared, &session, Err((code, message, data)));
         }
         name if name.ends_with(".request") => question(&mut shared, &session, name, data),
         _ => {}
@@ -3696,6 +3938,9 @@ mod tests {
             wants_notices: false,
             wants_agents: false,
             forms: false,
+            status: None,
+            status_asked: Vec::new(),
+            gone: false,
         }));
         on_event(
             &shared,
@@ -3762,6 +4007,9 @@ mod tests {
             wants_notices: false,
             wants_agents: false,
             forms: false,
+            status: None,
+            status_asked: Vec::new(),
+            gone: false,
         }));
         let rows = json!({ "rows": [
             { "content": "a", "status": "active" },
@@ -3794,6 +4042,9 @@ mod tests {
             next: 0,
             queued: Vec::new(),
             forms: false,
+            status: None,
+            status_asked: Vec::new(),
+            gone: false,
             wants_compaction: false,
             wants_notices: false,
             wants_agents: false,
@@ -3825,6 +4076,9 @@ mod tests {
             next: 0,
             queued: Vec::new(),
             forms: false,
+            status: None,
+            status_asked: Vec::new(),
+            gone: false,
             wants_compaction: false,
             wants_notices: false,
             wants_agents: false,
@@ -3860,6 +4114,9 @@ mod tests {
             next: 0,
             queued: Vec::new(),
             forms: false,
+            status: None,
+            status_asked: Vec::new(),
+            gone: false,
             wants_compaction: false,
             wants_notices: false,
             wants_agents: false,
@@ -4084,6 +4341,9 @@ mod tests {
             next: 0,
             queued: Vec::new(),
             forms: false,
+            status: None,
+            status_asked: Vec::new(),
+            gone: false,
             wants_compaction: false,
             wants_notices: false,
             wants_agents: false,
@@ -4137,6 +4397,9 @@ mod tests {
             wants_notices: false,
             wants_agents: false,
             forms: false,
+            status: None,
+            status_asked: Vec::new(),
+            gone: false,
         }));
         let moved = |mode: &str| json!({ "permissionMode": mode });
         on_event(
@@ -4261,6 +4524,9 @@ mod tests {
             wants_notices: false,
             wants_agents: false,
             forms: false,
+            status: None,
+            status_asked: Vec::new(),
+            gone: false,
         }));
         let data = json!({
             "call": 1,
@@ -4739,6 +5005,9 @@ mod tests {
             wants_notices: false,
             wants_agents: false,
             forms: false,
+            status: None,
+            status_asked: Vec::new(),
+            gone: false,
         }));
         let started = json!({"call": 1, "verb": "Download", "target": "https://example.com/blob",
             "shownTarget": "https://example.com/blob"});
@@ -4785,6 +5054,9 @@ mod tests {
             wants_notices: false,
             wants_agents: false,
             forms: false,
+            status: None,
+            status_asked: Vec::new(),
+            gone: false,
         }));
         (shared, written)
     }
@@ -4995,6 +5267,9 @@ mod tests {
             wants_notices: false,
             wants_agents: false,
             forms: false,
+            status: None,
+            status_asked: Vec::new(),
+            gone: false,
         }));
         let event = |name: &'static str, call: Value, failed: bool| {
             let data = json!({"call": call, "verb": "Read", "target": "a.rs", "failed": failed});
@@ -5279,6 +5554,9 @@ mod tests {
             wants_notices: false,
             wants_agents: false,
             forms: false,
+            status: None,
+            status_asked: Vec::new(),
+            gone: false,
         };
         question(
             &mut shared,
@@ -5335,6 +5613,9 @@ mod tests {
             wants_notices: false,
             wants_agents: false,
             forms: false,
+            status: None,
+            status_asked: Vec::new(),
+            gone: false,
         };
         let request = bravebot_agent::confirm::PathRequest {
             path: "/opt/data".into(),
@@ -5403,6 +5684,9 @@ mod tests {
             wants_notices: false,
             wants_agents: false,
             forms: false,
+            status: None,
+            status_asked: Vec::new(),
+            gone: false,
         };
         question(
             &mut shared,
@@ -5452,6 +5736,9 @@ mod tests {
             wants_notices: false,
             wants_agents: false,
             forms: false,
+            status: None,
+            status_asked: Vec::new(),
+            gone: false,
         };
         question(
             &mut shared,
@@ -5483,6 +5770,9 @@ mod tests {
             wants_notices: false,
             wants_agents: false,
             forms,
+            status: None,
+            status_asked: Vec::new(),
+            gone: false,
         };
         (shared, written)
     }
@@ -5662,6 +5952,9 @@ mod tests {
                 wants_notices: false,
                 wants_agents: false,
                 forms: false,
+                status: None,
+                status_asked: Vec::new(),
+                gone: false,
             }));
 
             on_event(&shared, Event::new("turn.error", "s", data));
@@ -5876,8 +6169,35 @@ mod tests {
             wants_notices,
             wants_agents: false,
             forms: false,
+            status: None,
+            status_asked: Vec::new(),
+            gone: false,
         }));
         (shared, written)
+    }
+
+    /// ACP-28: a source with no prompt waiting and a turn still ending, which a cancel leaves, is
+    /// refused with invalid parameters, and no session is made of it.
+    ///
+    /// Rejects the bridge's refusal passed on as an internal error, and a fork cut beside the turn.
+    #[expect(
+        clippy::expect_used,
+        reason = "a fork made here is the failure under test"
+    )]
+    #[test]
+    fn a_fork_of_a_session_whose_turn_is_still_ending_is_invalid_parameters() {
+        let project = std::env::temp_dir();
+        let mut acp = Acp::new(Box::new(|_| {}), Box::new(|| {}), None);
+        let source = acp.bridge.mint_running(project.clone());
+        acp.lock()
+            .sessions
+            .insert(source.clone(), Session::default());
+        let (code, message) = acp
+            .fork_session(&json!({ "sessionId": source, "cwd": project }))
+            .expect_err("a turn is running in the source");
+        assert_eq!(code, INVALID_PARAMS, "{message}");
+        assert!(message.contains("a turn is running"), "{message}");
+        assert_eq!(acp.lock().sessions.len(), 1);
     }
 
     /// ACP-17: `initialize` reads `session.compaction` and `session.notices` as objects under

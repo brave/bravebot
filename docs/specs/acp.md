@@ -9,7 +9,10 @@ governs:
   - crates/ui-bridge/src/bin/bravebot-acp.rs
   - crates/ui-bridge/src/acp_loop.rs
   - crates/ui-bridge/src/acp_auth.rs
+  - crates/ui-bridge/src/acp_envelope.rs
   - crates/ui-bridge/src/acp_form.rs
+  - crates/ui-bridge/src/acp_keys.rs
+  - crates/ui-bridge/src/acp_status.rs
   - crates/agent/src/sign_in.rs
   - crates/cli/src/acp.rs
 documented-by: docs/website/docs/using/editors.md
@@ -51,11 +54,13 @@ prompt capabilities for text, links and images. It does not call the editor's fi
 methods, so bytes an editor holds reach the agent only as a prompt or an attachment. The options of
 [ACP-14](#ACP-14) are not
 a capability: the agent advertises nothing for them, and an editor reads them from the reply to
-`session/new`. The agent reads these capabilities of the editor from `initialize`: `elicitation.form`,
+`session/new`, or to `session/fork` ([ACP-28](#ACP-28)). The agent reads these capabilities of the editor from `initialize`: `elicitation.form`,
 with which it puts the planner's own questions to the editor as forms ([ACP-16](#ACP-16));
 `session.compaction` and `session.notices` ([ACP-17](#ACP-17)); `session.agents`
 ([ACP-22](#ACP-22)); and `auth.terminal`, which decides how the sign-in methods are offered
 ([ACP-15](#ACP-15)).
+It advertises `auth.status`, and tells an editor whether signing in is needed with `auth/status` and
+`auth/status_update` ([ACP-27](#ACP-27)).
 
 The first prompt of a launch that is reporting crashes is preceded by one message of the session
 saying so, as [CRASH-12](crash-reports.md#CRASH-12) has it. It is a notification like any other
@@ -96,7 +101,7 @@ file, both on the footing those gestures have ([pasting.md](pasting.md),
 a message of its own, and nothing from it enters the words the editor sent. A link to anything but
 a local file, a link to a file on another host, an embedded resource and audio are refused with
 invalid parameters before a turn starts, because the only way to carry them would be to put their
-bytes in the words. A list of MCP servers in `session/new` is not acted on, since a server is
+bytes in the words. A list of MCP servers in `session/new` or `session/fork` is not acted on, since a server is
 declared in a person's own directory and asked about before it starts.
 
 `verified-by: bravebot_ui_bridge::acp::what_an_editor_attaches_is_carried_as_a_paste_and_a_drop_are`
@@ -120,9 +125,11 @@ its fields hold whole files and an approval given on them is not one anybody rea
 side has no lines for is refused without being put to the editor. The options are the single allow and the refusal, and a standing allow only where the question
 offers something to record. An answer approves only when it selects an approving option the question
 offered. A cancelled outcome, an error from a client that cannot answer, a refusing option, an
-option never offered and a selection with no option all refuse. A client that selects the standing
+option never offered and a selection with no option all refuse. An answer that holds an `error`
+refuses whatever `result` is beside it. A client that selects the standing
 option for a question that offered none gets the single allow, which is among the options it was
-shown.
+shown. Only a line [ACP-25](#ACP-25) reads as an answer is one: any other leaves the question
+waiting, neither approved nor refused.
 
 **Why.** An approval is the one thing that must never be produced by accident, so an answer that is
 unreadable has the same effect as no answer.
@@ -130,6 +137,7 @@ unreadable has the same effect as no answer.
 `verified-by: bravebot_ui_bridge::acp::a_write_the_editor_approves_lands`
 `verified-by: bravebot_ui_bridge::acp::a_client_that_cannot_answer_a_permission_request_refuses_it`
 `verified-by: bravebot_ui_bridge::acp::a_cancelled_or_refusing_or_unlisted_answer_is_a_refusal`
+`verified-by: bravebot_ui_bridge::acp::an_answer_with_an_error_beside_an_approval_refuses`
 `verified-by: bravebot_ui_bridge::acp::a_standing_answer_to_a_question_that_offers_none_is_the_single_yes`
 `verified-by: bravebot_ui_bridge::acp::every_question_the_bridge_raises_is_shown_in_words`
 `verified-by: bravebot_ui_bridge::acp::a_write_question_reads_to_the_editor_as_it_reads_in_the_terminal`
@@ -250,8 +258,8 @@ that is refused, and one naming the mode the session is already in, tell the edi
 
 The agent advertises `agentCapabilities.sessionCapabilities.additionalDirectories` as an empty
 object, so an editor with several workspace roots may send every one of them and not only the
-`cwd` it names as the session's directory. An editor sends the rest as `session/new`'s
-`additionalDirectories`, a list of absolute paths; each is opened the way `--add-dir` opens one
+`cwd` it names as the session's directory. An editor sends the rest as `session/new`'s, or
+`session/fork`'s ([ACP-28](#ACP-28)), `additionalDirectories`, a list of absolute paths; each is opened the way `--add-dir` opens one
 ([CLI-11](cli.md#CLI-11)): reachable for the rest of the session, and vouched for by nobody, so
 the trust question answers for `cwd` alone ([ACP-5](#ACP-5)) and a write anywhere in the rest is
 still asked about as a write outside `cwd` is asked about elsewhere. An entry that is not an
@@ -411,7 +419,8 @@ not read for it, which `doctor` says where the file names it ([backends.md](back
 `permissions.startInAuto`, [AUTO-1](auto-mode.md#AUTO-1)). It is read once when the server starts.
 
 **The advertisement.** With the setting on, the agent sends one `available_commands_update` for a
-session, immediately after the `session/new` reply that names its `sessionId`, and not again. The
+session, immediately after the `session/new` or `session/fork` reply that names its `sessionId`, and
+not again. The
 list is closed and held in code: `compact`, with an input hint for its optional focus, and `status`, which takes no input. A command
 that takes a path, changes a model or a mode, or widens what the session reaches (`add-dir`, `cd`,
 `model`, `mode`) is not in it. With the setting off, nothing is advertised, and the editor sees
@@ -442,9 +451,11 @@ shorten, was stopped, or failed, the result is the sentence the terminal ends it
 text and ends the prompt the same way.
 
 **While a prompt runs.** A prompt, a command or not, sent while another is running is refused with
-invalid parameters, and the running prompt goes on. The refusal does not depend on the text: the
-first block is parsed, which reads nothing, and the refusal is made before the command is looked up
-or carried out, so a command is never carried out in the middle of a turn.
+invalid parameters, and the running prompt goes on. The exception is a prompt sent again unchanged
+under a key the session has recorded, which waits or is answered from its record
+([ACP-26](#ACP-26)). The refusal does not depend on the text: the first block is parsed, which reads
+nothing, and the refusal is made before the command is looked up or carried out, so a command is
+never carried out in the middle of a turn.
 
 **Bypass.** `session/set_mode` still refuses `bypass` and every word but the three of
 [ACP-7](#ACP-7). No command in the list changes the mode.
@@ -482,7 +493,8 @@ field is empty, as the emptiness check of `say()` is.
 <a id="ACP-14"></a>
 ### ACP-14: an editor picks the model, the mode and the effort level of a session, and the picks are the session's alone
 
-**The options.** The reply to `session/new` carries `configOptions` beside `modes`. Each option is
+**The options.** The reply to `session/new`, and to `session/fork` ([ACP-28](#ACP-28)), carries
+`configOptions` beside `modes`. Each option is
 a `select` with an `id`, a `name`, a `category`, a `currentValue` and the `options` it takes, each
 of those a `value` and a `name`. The ids are fixed words and the names are sentences of the
 catalog; a model's name is the roster's, cut as any name is ([ACP-6](#ACP-6)). There are three:
@@ -642,7 +654,8 @@ a window's is and a form that gave no answer is not, so the same question is put
 carries answers. A `decline`, a `cancel`, a JSON-RPC `error` from a client that cannot answer (also
 one that holds a `result` beside it), an `action` that is missing or any other word, and a reply of
 any other shape give no answer, which is what a session where nobody can be asked gives
-([ASK-7](tools/ask-user.md#ASK-7)). An accepted form is read for each question in order. A choice
+([ask-user.md](tools/ask-user.md)). A reply is a line [ACP-25](#ACP-25) reads as an answer: any
+other line leaves the form waiting. An accepted form is read for each question in order. A choice
 is read only when its value is one of the indexes this side listed, so a label, another way of
 writing a number (`01`, `+1`, ` 1`) and an index that was not offered answer nothing, and the
 bridge never compares a person's words with a planner's. Every pick of a multiple choice is kept,
@@ -892,3 +905,319 @@ started it.
 `verified-by: bravebot_ui_bridge::acp::a_call_sends_only_the_metadata_it_can_prove`
 `verified-by: bravebot_ui_bridge::acp::a_finish_sends_the_metadata_its_start_was_sent_with_and_none_it_names_itself`
 `verified-by: bravebot_ui_bridge::reporting::a_delegates_call_crosses_with_its_kind_and_spawning_call_and_the_turns_does_not`
+
+<a id="ACP-24"></a>
+### ACP-24: `$/cancel_request` for a waiting prompt stops it as `session/cancel` does
+
+ACP version 1 defines `$/cancel_request`, a notification naming in `requestId` a request whose
+answer is no longer wanted. Where the editor's `requestId` is the id of a `session/prompt` that is
+waiting, that prompt's session is stopped as [`session/cancel`](#ACP-4) stops it: the turn or the
+`/compact` is cancelled and asks the model nothing more, a question still waiting is refused with no
+effect, and the prompt ends with the stop reason `cancelled`. At the trust question the answer is no
+and no turn starts. The session takes its next prompt as usual.
+
+Ids are compared as JSON values, so the number `3` and the string `"3"` are two ids. Only the ids of
+waiting prompts are compared, a prompt waiting as a retry under an idempotency key among them. An
+`auth/status` is answered later too, and a cancel naming it does nothing. Every other request of the
+editor's is answered before the next line is read, and the ids of the questions the agent puts are a
+separate set. A notification that names no
+waiting prompt, or has no `requestId`, does nothing and is answered with nothing. Where two sessions
+wait on prompts of the same id, both are stopped.
+
+The agent sends no `$/cancel_request` for its own questions, and ignores an answer to a question of a
+stopped prompt. It advertises nothing for the notification, which the protocol has no capability for.
+A request the editor gives up on without sending this notification or `session/cancel` is not
+detected, and no timeout stands in for either.
+
+**Why.** An editor that gives up on a prompt reads no more of its turn, and a turn left running
+spends tokens and runs tools. The stop follows from the id in the editor's own message, so nothing a
+model or a tool wrote is read to decide it ([labels.md](labels.md)). The protocol also permits
+an error in answer to a cancelled request. `cancelled` is what an editor already reads for a stopped
+prompt.
+
+`verified-by: bravebot_ui_bridge::acp::cancelling_the_prompt_request_refuses_a_waiting_write_and_asks_the_model_no_more`
+`verified-by: bravebot_ui_bridge::acp::cancelling_the_prompt_request_stops_a_model_request_that_is_still_out`
+`verified-by: bravebot_ui_bridge::acp::cancelling_the_prompt_request_at_the_trust_question_answers_it_no`
+`verified-by: bravebot_ui_bridge::acp::a_cancel_request_that_names_no_waiting_prompt_does_nothing`
+`verified-by: bravebot_ui_bridge::acp::cancelling_one_prompt_request_leaves_another_sessions_prompt_running`
+`verified-by: bravebot_ui_bridge::acp::a_cancel_request_stops_every_prompt_waiting_under_its_id`
+`verified-by: bravebot_ui_bridge::acp::a_cancel_request_matches_a_string_id_and_one_with_no_id_does_not_match_null`
+`verified-by: bravebot_ui_bridge::acp::cancelling_a_compact_prompt_request_stops_the_summary`
+
+<a id="ACP-25"></a>
+### ACP-25: a line reaches a handler only as a well-formed message of ACP version 1
+
+What a line from the editor is, and which handler it may reach, is decided from its structure and
+from the two tables below, before any handler sees it. This check compares two values with fixed
+text, `jsonrpc` and `method`, and of every other member it reads only whether it is there and its
+JSON type. No text in a line adds a method or a route to the tables.
+
+A line with a `method` member, of any type, is a request where it has an `id` member (a null one
+included) and a notification where it has none. A line with no `method` and any of `id`, `result`
+and `error` is an answer or nothing. Every message says `"jsonrpc": "2.0"`, and an id is a string,
+an integer or null.
+
+- **A request** or a notification has a string `method`, no `result` and no `error`, and `params`
+  that are an object, absent or null. Absent and null `params` are read as `{}`.
+- **An answer** has an id and a `result` or an `error`, and no `method`. One with both an `error`
+  and a `result` is an answer, which refuses ([ACP-3](#ACP-3)) or gives a form no answer
+  ([ACP-16](#ACP-16)).
+
+The methods an editor may send, with the members of `params` each one takes. A member marked
+optional may be left out. A null there passes this check and is left to the method's handler. A
+member the table does not name is not checked, so `_meta` and other additions pass.
+
+| Method | Class | Required | Optional |
+|---|---|---|---|
+| `initialize` | request | `protocolVersion` integer | `clientCapabilities` object |
+| `authenticate` | request | `methodId` string | |
+| `auth/status` | request | | |
+| `session/new` | request | `cwd` string | `mcpServers` list, `additionalDirectories` list |
+| `session/fork` | request | `sessionId`, `cwd` strings | `mcpServers` list, `additionalDirectories` list |
+| `session/set_mode` | request | `sessionId`, `modeId` strings | |
+| `session/set_config_option` | request | `sessionId`, `configId`, `value` strings | |
+| `session/prompt` | request | `sessionId` string, `prompt` list | |
+| `session/cancel` | notification | `sessionId` string | |
+| `$/cancel_request` | notification | `requestId` id | |
+
+A method the agent sends, such as `session/update` or `session/request_permission`, is in neither
+table, so it is unknown from an editor.
+
+**What is answered.** A line that is not JSON gets the error -32700. A request, or a line that is
+neither a message with a `method` nor an answer (a batch, a value that is not an object, an object
+with none of `method`, `id`, `result` and `error`), gets one error: -32600 for a bad envelope,
+-32601 for a method the request table does not have (a notification's method sent with an id
+included), and -32602 for `params` that are a list or a parameter that is missing or of another
+type. The error is under the line's `id` where that is an id, and under null where it is not.
+
+A notification or an answer that fails these checks has no effect and no reply. A question it
+names is still waiting, and `session/cancel`, `$/cancel_request` and the end of the input refuse it
+as they refuse any other ([ACP-4](#ACP-4)).
+
+**Why.** An editor's answer can approve a write, so what counts as one is a shape checked in one
+place and not whatever a handler can read out of a line. A bad answer gets no reply because an
+error under its id would be read as the answer to the editor's own request of that number. It
+leaves its question waiting because it says nothing about what the person decided.
+
+`verified-by: bravebot_ui_bridge::acp_envelope::a_line_that_is_no_object_or_names_nothing_is_an_invalid_request`
+`verified-by: bravebot_ui_bridge::acp_envelope::a_request_with_a_bad_envelope_is_refused_under_its_own_id_where_that_id_is_one`
+`verified-by: bravebot_ui_bridge::acp_envelope::a_string_an_integer_and_null_are_ids`
+`verified-by: bravebot_ui_bridge::acp_envelope::a_notification_with_a_bad_envelope_is_ignored`
+`verified-by: bravebot_ui_bridge::acp_envelope::a_method_of_the_wrong_class_is_unknown`
+`verified-by: bravebot_ui_bridge::acp_envelope::each_method_takes_the_params_its_row_names`
+`verified-by: bravebot_ui_bridge::acp_envelope::absent_and_null_params_are_an_empty_object`
+`verified-by: bravebot_ui_bridge::acp_envelope::the_listed_notifications_are_read`
+`verified-by: bravebot_ui_bridge::acp_envelope::only_a_versioned_line_with_an_id_and_an_outcome_is_an_answer`
+`verified-by: bravebot_ui_bridge::acp::a_bad_envelope_is_answered_only_where_the_line_is_a_request`
+`verified-by: bravebot_ui_bridge::acp::a_prompt_with_a_bad_envelope_starts_no_turn`
+`verified-by: bravebot_ui_bridge::acp::a_line_that_is_not_an_answer_leaves_the_question_waiting`
+`verified-by: bravebot_ui_bridge::acp::a_question_left_waiting_by_a_bad_answer_is_refused_by_a_cancel`
+`verified-by: bravebot_ui_bridge::acp::a_question_left_waiting_by_a_bad_answer_is_refused_by_the_end_of_the_input`
+`verified-by: bravebot_ui_bridge::acp::a_cancel_with_a_bad_envelope_stops_nothing_and_is_not_answered`
+`verified-by: bravebot_ui_bridge::acp::a_form_waits_past_a_line_that_is_not_an_answer`
+`verified-by: bravebot_ui_bridge::acp::the_binary_writes_only_protocol_messages_to_stdout`
+
+<a id="ACP-26"></a>
+### ACP-26: a `session/prompt` sent again under its idempotency key starts no second turn
+
+A version 1 `session/prompt` may carry an idempotency key in `params._meta["bravebot/idempotencyKey"]`,
+so that a client which saw no answer can send the prompt again. The key is read from that member
+and nowhere else. In particular a top-level `idempotencyKey`, which protocol version 2 defines and
+this version 1 server does not negotiate, is ignored, and so is anything the prompt's blocks spell.
+`initialize` says keys are read with `agentCapabilities._meta["bravebot/promptIdempotency"]`, set
+to `true`.
+
+**The key.** A key is 1 to 64 ASCII letters, digits, `-` or `_`, the rule a desktop or web client's
+[send id](session-view.md) follows. A member that holds anything else,
+null included, is refused with invalid parameters before anything is done, and is not read as no key.
+
+**The record.** A session keeps, for each keyed prompt it takes on, the SHA-256 of its `prompt`
+serialised with its members in sorted order, the `messageId` it was given, and how it ended. It is
+recorded when the prompt is taken on, before a question is put, a command is run or a turn is sent.
+A prompt refused before that, because its key or its blocks were refused, its session is unknown or
+another prompt is running, is recorded under no key. One session's keys say nothing to another. The
+record lasts as long as the session in this process and no longer.
+
+**A prompt sent again.** A `session/prompt` whose key the session has recorded, with an equal
+`prompt`, puts no question, runs no command, sends no turn, adds nothing to the conversation and
+sends no update again.
+
+- While the first one runs, its request waits, and is answered with the same outcome when that one
+  ends. A `$/cancel_request` naming a waiting retry stops the prompt as one naming the first does
+  ([ACP-24](#ACP-24)).
+- After it has ended, it is answered at once with the same outcome, also while another prompt runs.
+
+The outcome is the result or the error, `data` included. A prompt the editor stopped ended
+`cancelled` ([ACP-4](#ACP-4)) and stays so: sending it again starts nothing, and asking for the work
+again takes a new key. A failed turn is the same, and is replayed as it failed
+([ACP-8](#ACP-8)). A result, the first and each replay, holds the prompt's `messageId` in
+`_meta["bravebot/messageId"]`. The result of a prompt sent without a key
+holds no `_meta`.
+
+**Another prompt under a used key** is refused with invalid parameters, in words that quote neither
+prompt, and the record and any running turn are left as they were. Only `prompt` is compared, so a
+retry whose `_meta` or other members differ is the same prompt.
+
+**The limit.** A session records at most 4096 keys, as many as it records
+[send ids](session-view.md). The next new key is
+refused with invalid parameters and starts nothing, and a prompt under a key already recorded is
+still answered from its record. No record is dropped to make room, since a dropped key could be sent again and run twice.
+
+**Why a key outlasts a cancel and a failure.** A turn that was stopped or that failed may already
+have written a file or run a command. A retry is sent by a client that does not know what happened,
+so it is answered with what happened, and doing the work again takes a person's decision.
+
+**Why reading the key is not a branch on untrusted content.** The key is the editor's own metadata
+about its request, and the digest is compared only with a digest of the same editor's earlier
+prompt. Neither is read from anything a model wrote, a tool returned or a file held, and neither
+reaches the model.
+
+`verified-by: bravebot_ui_bridge::acp::the_agent_advertises_prompt_keys_on_version_one`
+`verified-by: bravebot_ui_bridge::acp::a_keyed_prompt_sent_again_is_answered_as_before_and_runs_no_turn`
+`verified-by: bravebot_ui_bridge::acp::a_retry_while_the_turn_runs_waits_for_it_and_gets_its_outcome`
+`verified-by: bravebot_ui_bridge::acp::a_cancelled_keyed_prompt_stays_cancelled_when_sent_again`
+`verified-by: bravebot_ui_bridge::acp::a_cancel_request_for_a_prompt_or_its_retry_is_recorded_as_cancelled`
+`verified-by: bravebot_ui_bridge::acp::a_retry_at_the_trust_question_asks_nothing_more`
+`verified-by: bravebot_ui_bridge::acp::a_keyed_prompt_stopped_at_the_trust_question_stays_cancelled`
+`verified-by: bravebot_ui_bridge::acp::a_failed_keyed_turn_is_replayed_as_it_failed`
+`verified-by: bravebot_ui_bridge::acp::a_keyed_prompt_the_send_refuses_keeps_its_refusal`
+`verified-by: bravebot_ui_bridge::acp::a_keyed_command_sent_again_does_not_run_again`
+`verified-by: bravebot_ui_bridge::acp::only_the_meta_member_is_a_key`
+`verified-by: bravebot_ui_bridge::acp::a_key_that_is_not_one_is_refused_before_anything_is_done`
+`verified-by: bravebot_ui_bridge::acp::a_key_is_spent_only_by_a_prompt_its_session_took`
+`verified-by: bravebot_ui_bridge::acp_keys::a_new_key_past_the_limit_is_refused_and_no_record_is_dropped`
+`verified-by: bravebot_ui_bridge::acp_keys::a_prompt_with_its_members_in_another_order_is_the_same_prompt`
+
+<a id="ACP-27"></a>
+### ACP-27: an editor is told whether signing in is needed, in fixed words, and again when that changes
+
+`initialize` advertises `agentCapabilities.auth.status`, set to `{}`, whether or not the launcher
+offers a way to sign in. It is the stable `auth/status` and `auth/status_update` of ACP version 1,
+so the protocol version stays 1 and nothing is negotiated.
+
+**The answer.** `auth/status` is a request with no parameters. It writes nothing, opens no session
+and is never answered with the authentication error. The result, and the `params` of an
+`auth/status_update`, are one complete snapshot:
+`{"state": ..., "accounts": [{"label": ..., "active": ...}]}`. Neither names a session.
+
+**`state`** is about the default model under the person's own settings, or the file `--settings`
+names, and no project's. What serves that model is decided as a session's start decides it
+([backends.md](backends.md)).
+
+| What serves the default model | `state` |
+|---|---|
+| a way that is signed in: a key, an account, an AWS session or API key, a Google token | `authenticated` |
+| a way that is not signed in, or has lapsed | `unauthenticated` |
+| a gateway that lists no key, or an endpoint that is not Brave's | `not_required` |
+| a model of Brave's with no premium key | `not_required` |
+| a model whose service is not configured, or Bedrock with no model named | `unauthenticated` |
+| a way that cannot be read or did not answer, a refused model, or a configuration that cannot be read | `unknown` |
+
+The fourth row is not `unauthenticated`: a turn an editor sends in that state goes to the free
+endpoint.
+
+**`accounts`** holds one entry for each way that is signed in, however many AWS accounts or gateway
+keys it has. `label` is the name the way's authentication method has ([ACP-15](#ACP-15)), from the
+catalog. `active` is true on the way serving the default model. Importing is not a way of its own,
+and a gateway that needs no key is not listed.
+
+**What is not in it.** Both messages are built from those four states, the catalog's names and a
+boolean. No key, token, expiry, account or profile name, gateway id, address, model name, error
+text or anything a program printed is held where they are built, so no planner text, file content
+or service response can reach them.
+
+**When it is read.** One thread for the connection reads the standings, so a slow check holds up no
+other request. Nothing is read and no CLI is started until the editor first sends `auth/status`. From then, every
+10 seconds it reads what is held in files and the environment. Every 60 seconds, on each `auth/status` and after
+an `authenticate`, it also asks the AWS and Google Cloud CLIs, each AWS profile for up to 5
+seconds and afresh, not from an export kept earlier. Between those, such a way stands as its CLI
+last said. A `gcloud` that has not answered is not started again beside itself.
+
+**When an update is sent.** `auth/status_update` is sent once when a snapshot differs from the last
+one the editor was answered or sent. Several changes between two
+readings are one update, and requests and wakes waiting together are served by one reading. Nothing
+is sent for an unchanged snapshot.
+
+**The end.** When the input ends, a waiting `auth/status` is given up to a second, then answered
+`unknown` with no accounts, and no update follows.
+
+**Which programs run.** `bravebot-acp` leaves the directory it was started in, and the checkout
+holding it, out of program lookup before it reads a line
+([sandboxing.md](sandboxing.md)), as `bravebot acp` does, so the `aws` asked is not one a
+checkout holds.
+
+`verified-by: bravebot_ui_bridge::acp::the_agent_advertises_the_authentication_status`
+`verified-by: bravebot_ui_bridge::acp::auth_status_reads_and_writes_nothing`
+`verified-by: bravebot_ui_bridge::acp::a_sign_in_made_outside_the_connection_is_told_once`
+`verified-by: bravebot_ui_bridge::acp::a_change_is_told_to_the_connection_and_not_to_each_session`
+`verified-by: bravebot_ui_bridge::acp::a_gateway_is_listed_by_a_fixed_label_and_nothing_it_holds`
+`verified-by: bravebot_ui_bridge::acp::a_session_in_a_project_does_not_change_the_status`
+`verified-by: bravebot_ui_bridge::acp::an_aws_that_does_not_answer_holds_up_nothing`
+`verified-by: bravebot_ui_bridge::acp::an_editor_that_goes_is_answered_and_told_nothing_more`
+`verified-by: bravebot_ui_bridge::acp::the_binary_starts_no_cli_from_the_checkout_it_runs_in`
+`verified-by: bravebot_ui_bridge::acp::a_hung_cli_is_not_started_again`
+`verified-by: bravebot_ui_bridge::acp::a_vertex_default_with_no_state_directory_stands_as_the_cli_does`
+`verified-by: bravebot_ui_bridge::acp::an_editor_that_never_asks_is_told_nothing`
+`verified-by: bravebot_ui_bridge::acp::authenticate_starts_no_reading_for_an_editor_that_never_asked`
+`verified-by: bravebot_ui_bridge::acp_status::each_standing_is_one_fixed_class`
+`verified-by: bravebot_ui_bridge::acp_status::the_state_is_that_of_the_way_serving_the_default_model`
+`verified-by: bravebot_ui_bridge::acp_status::accounts_are_the_signed_in_ways_once_each_under_fixed_labels`
+`verified-by: bravebot_ui_bridge::acp_status::the_account_serving_the_default_model_is_the_one_marked_active`
+`verified-by: bravebot_ui_bridge::acp_status::a_way_not_asked_about_stands_as_the_cli_last_said`
+`verified-by: bravebot_ui_bridge::acp_status::a_tick_asks_no_cli_until_the_longer_period_has_passed`
+`verified-by: bravebot_ui_bridge::acp_status::wakes_waiting_together_are_served_by_one_reading`
+`verified-by: bravebot_ui_bridge::acp_status::a_lapsed_or_unreadable_way_is_not_listed`
+`verified-by: bravebot_cli::acp::acp_tells_an_idle_editor_of_a_key_stored_from_outside`
+`verified-by: bravebot_cli::acp::acp_reports_an_aws_session_and_says_when_authenticate_finds_it_lapsed`
+
+<a id="ACP-28"></a>
+### ACP-28: `session/fork` makes a second session holding the whole conversation of an open one
+
+The agent advertises `agentCapabilities.sessionCapabilities.fork` as an empty object.
+`session/fork` takes the `sessionId` of a session this connection holds and the `cwd` the new one
+works in, and may list `additionalDirectories` and `mcpServers`. It answers what `session/new`
+answers, with a new `sessionId`, and sends no `session/update` for anything said before the fork.
+
+**What the fork holds.** The conversation as the source holds it at that moment, not cut: every
+message with its labels, what compaction took out, and words copied from another program, which
+stay where they were ([sessions.md](sessions.md)). It keeps what a fork made in the
+desktop window keeps: the source's file decisions and answer to the trust question, a refusal
+included, the rules it was told, the commands vouched for ([RUN-9](tools/run.md#RUN-9)), and the
+names of the files its tools reached. It goes by the
+source's title, which the editor is sent with the fork's first save ([ACP-19](#ACP-19)).
+
+**What it does not hold.** It asks before it acts, whatever mode the source is in, and takes no
+model, effort or sandbox pick. Nothing waits for an answer in it, and no approval of a server or a
+secret file comes with it. It has no prompt running, no idempotency key
+([ACP-26](#ACP-26)), no rewind point and no checkout, and none of the rules copied for a checkout
+([checkouts.md](checkouts.md)). Its spend starts at nothing, as a desktop fork's does,
+so its usage updates carry no cost until it spends some ([ACP-18](#ACP-18)).
+
+**Its directory.** `cwd` is refused where `session/new` refuses it, and where it is not the
+source's directory, compared as the file system resolves both. The folders opened beside it are the
+ones this request lists, each as [ACP-9](#ACP-9) has it. A folder of the source's that the request
+does not list is not opened, and the fork keeps no rule that trusts anything beneath it, unless the
+folder holds the session's directory. A folder the request lists whose name now leads to another
+directory than the source opened is opened, and keeps no such rule either. A rule that distrusts a
+path stays.
+
+**Refusals.** Each is answered with invalid parameters and makes no session: a `sessionId` the
+connection does not hold, a source with a prompt running or a turn still ending, a source with no
+turn written down, and a `cwd` or a folder refused as above.
+
+The source is not written to. The fork's record is written with its first turn, so a fork that is
+never prompted leaves none.
+
+`verified-by: bravebot_ui_bridge::acp::the_agent_advertises_what_it_carries_and_nothing_more`
+`verified-by: bravebot_ui_bridge::acp::a_fork_carries_the_conversation_and_leaves_the_source_as_it_was`
+`verified-by: bravebot_ui_bridge::acp::a_fork_asks_whatever_its_sources_mode_and_keeps_a_refused_trust_answer`
+`verified-by: bravebot_ui_bridge::acp::a_fork_that_cannot_be_made_is_refused_and_makes_no_session`
+`verified-by: bravebot_ui_bridge::acp::a_fork_opens_only_the_folders_its_request_lists`
+`verified-by: bravebot_ui_bridge::acp::a_fork_keeps_a_command_its_source_vouched_for`
+`verified-by: bravebot_ui_bridge::acp::a_fork_is_told_what_a_new_session_is_told`
+`verified-by: bravebot_ui_bridge::acp::a_fork_is_titled_as_its_source_is_and_sends_its_own_usage`
+`verified-by: bravebot_ui_bridge::bridge::a_whole_fork_keeps_the_labels_and_name_and_none_of_what_only_the_source_holds`
+`verified-by: bravebot_ui_bridge::bridge::a_whole_fork_keeps_no_yes_beneath_a_folder_it_does_not_open`
+`verified-by: bravebot_ui_bridge::bridge::a_whole_fork_refuses_a_network_path_without_asking_the_file_system`
+`verified-by: bravebot_ui_bridge::bridge::a_whole_fork_refuses_a_directory_whose_name_only_draws_as_the_sources`
+`verified-by: bravebot_ui_bridge::checkouts::a_fork_starts_with_no_checkout_and_the_session_it_was_cut_from_keeps_its_own`

@@ -1721,34 +1721,11 @@ impl Bridge {
             ));
         }
 
-        // Opened as `--add-dir` opens one: reachable, and vouched for by nobody. An entry that is
-        // not an absolute path to an existing directory refuses the whole request before anything
-        // is minted, rather than opening the session with some of the list silently missing. The
-        // probe holds the key every turn's workspace holds, read from the same layers, so a name
-        // no turn could reach is refused here with the key named (PERM-16).
-        let mut additional = Vec::new();
-        if !request.param("directories").is_null() {
-            let reads_stay_inside = crate::rules::reads_stay_in_workspace(
-                &crate::settings::layers(Some(&directory), self.settings.as_deref()),
-                &bravebot_config::Managed::load(),
-            );
-            let mut probe = Workspace::new(&directory)
-                .map_err(|error| Failure::new(ErrorCode::Internal, error.to_string()))?
-                .with_reads_kept_inside(reads_stay_inside);
-            for path in strings(request, "directories")? {
-                probe
-                    .add_directory(&path)
-                    .map_err(|error| Failure::bad_request(error.to_string()))?;
-            }
-            // Counted for the settings layered from here on, which decide whether the file the
-            // process was started on may grant where the sandbox cannot hold it back (#2599). Kept
-            // for the life of the process, so a closed session leaves a root that only withholds.
-            // Each is held as the directory the probe recorded when it opened it (SANDBOX-18).
-            for added in probe.added_session_directories() {
-                bravebot_config::add_writable_directory(added.path().to_path_buf());
-                additional.push(added);
-            }
-        }
+        let additional = if request.param("directories").is_null() {
+            Vec::new()
+        } else {
+            self.added_directories(&directory, strings(request, "directories")?)?
+        };
 
         let branch = bravebot_session::sessions::branch_of(&directory);
         let auto_vetting = self.auto_vetting(&directory);
@@ -1794,6 +1771,40 @@ impl Bridge {
         merge(&mut made, reported);
         merge(&mut made, self.questions_report(&handle));
         Ok(made)
+    }
+
+    /// Open `paths` beside `directory`, as `--add-dir` opens one: reachable, and vouched for by
+    /// nobody. An entry that is not an absolute path to an existing directory refuses the whole
+    /// request before anything is minted, rather than opening the session with some of the list
+    /// silently missing. The probe holds the key every turn's workspace holds, read from the same
+    /// layers, so a name no turn could reach is refused here with the key named (PERM-16).
+    fn added_directories(
+        &self,
+        directory: &Path,
+        paths: Vec<String>,
+    ) -> Result<Vec<bravebot_agent::ScratchDirectory>, Failure> {
+        let reads_stay_inside = crate::rules::reads_stay_in_workspace(
+            &crate::settings::layers(Some(directory), self.settings.as_deref()),
+            &bravebot_config::Managed::load(),
+        );
+        let mut probe = Workspace::new(directory)
+            .map_err(|error| Failure::new(ErrorCode::Internal, error.to_string()))?
+            .with_reads_kept_inside(reads_stay_inside);
+        for path in paths {
+            probe
+                .add_directory(&path)
+                .map_err(|error| Failure::bad_request(error.to_string()))?;
+        }
+        // Counted for the settings layered from here on, which decide whether the file the process
+        // was started on may grant where the sandbox cannot hold it back (#2599). Kept for the
+        // life of the process, so a closed session leaves a root that only withholds. Each is held
+        // as the directory the probe recorded when it opened it (SANDBOX-18).
+        let mut opened = Vec::new();
+        for added in probe.added_session_directories() {
+            bravebot_config::add_writable_directory(added.path().to_path_buf());
+            opened.push(added);
+        }
+        Ok(opened)
     }
 
     /// The id of the record a new chat is handed off from, read from the chat this bridge holds
@@ -1854,13 +1865,42 @@ impl Bridge {
         let handle = request.string("session")?;
         let ordinal = request.number("prompt")? as usize;
         let text = request.string("text")?;
+        self.fork_from(&handle, Take::Before { ordinal, text })
+    }
 
-        self.reap(&handle);
+    /// A session holding the whole of the conversation the open session `handle` holds, for a
+    /// front end whose protocol names no place to cut (ACP-28). The answer is `session.fork`'s.
+    ///
+    /// `directory` must be the source's own project, and `directories` are the only folders the
+    /// fork opens beside it. Not a method of this protocol, since a folder opened from a list is a
+    /// folder nobody picked in a window.
+    pub fn fork_whole(
+        &mut self,
+        handle: &str,
+        directory: &str,
+        directories: Vec<String>,
+    ) -> Result<Value, Failure> {
+        self.fork_from(
+            handle,
+            Take::Whole {
+                directory: directory.to_string(),
+                directories,
+            },
+        )
+    }
 
-        let open = self
-            .open
-            .get(&handle)
-            .ok_or_else(Failure::no_such_session)?;
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "each caller builds the cut for this one fork"
+    )]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "both forks share one pass over the source's state"
+    )]
+    fn fork_from(&mut self, handle: &str, take: Take) -> Result<Value, Failure> {
+        self.reap(handle);
+
+        let open = self.open.get(handle).ok_or_else(Failure::no_such_session)?;
         // Refused rather than queued, and not out of tidiness: a worker holds the session's
         // state for the whole of its turn, and dispatch is one thread. A fork that waited for
         // the lock would stop this bridge answering anything — including the question the turn
@@ -1872,6 +1912,9 @@ impl Bridge {
             ));
         }
         open.not_compacting()?;
+        if let Take::Whole { directory, .. } = &take {
+            same_directory(directory, &open.project)?;
+        }
 
         let project = open.project.clone();
         let answered_trust = open.answered_trust;
@@ -1900,12 +1943,19 @@ impl Bridge {
             work,
             written,
             agent,
+            checked_out,
+            turns_run,
+            titled_by,
         ) = {
             let state = open
                 .state
                 .lock()
                 .map_err(|_| Failure::new(ErrorCode::Internal, "session state is poisoned"))?;
-            let Some(parent) = state.handle.as_ref() else {
+            // A fork holds a handle before anything is written, and a whole copy of one would be
+            // of a session no turn has run in (ACP-28).
+            let Some(parent) = state.handle.as_ref().filter(|handle| {
+                matches!(take, Take::Before { .. }) || handle.resumable().is_some()
+            }) else {
                 return Err(Failure::bad_request(
                     "this session has not been written down yet, so there is nothing to fork from",
                 ));
@@ -1937,44 +1987,100 @@ impl Bridge {
                 // The name the parent's record carries, which the child settles for itself
                 // (ADDRESS-3). A bot's is not recorded, so a fork of its chat has none.
                 state.agent.clone(),
+                // Where the parent's checkouts are, placed or not, which the child is not given.
+                state
+                    .kept
+                    .as_ref()
+                    .map(bravebot_agent::workspace::KeptBetweenTurns::checkouts)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|checkout| checkout.path)
+                    .chain(parent.unplaced_checkouts().map(Path::to_path_buf))
+                    .collect::<Vec<_>>(),
+                state.turns,
+                state.first_prompt.clone(),
             )
         };
 
-        if crate::fork::imported_in(&snapshot.archive)
-            && ordinal < crate::fork::prompts(&said).len()
-        {
-            return Err(Failure::bad_request(
-                "this session holds words copied from another program, \
-                 which a fork does not carry into a request",
-            ));
+        // A fork carries no checkout and none of the rules copied for one (CHECKOUT-16).
+        let mut trust = trust;
+        for checkout in &checked_out {
+            trust.withdraw_beneath(&bravebot_agent::workspace::key_of(checkout));
         }
-        let cut = crate::fork::cut(&snapshot, &said, ordinal).ok_or_else(|| {
-            Failure::bad_request(format!("no prompt {ordinal} to fork in front of"))
-        })?;
-        if cut.prompt != text {
-            return Err(Failure::bad_request(
-                "the prompt at that position is not the one this fork names; \
-                 reopen the session and fork again",
-            ));
-        }
+
+        // The place the child's history ends, the folders it opens, and what it is cut before.
+        let (kept, prefill, turns, directories) = match &take {
+            Take::Before { ordinal, text } => {
+                let ordinal = *ordinal;
+                if crate::fork::imported_in(&snapshot.archive)
+                    && ordinal < crate::fork::prompts(&said).len()
+                {
+                    return Err(Failure::bad_request(
+                        "this session holds words copied from another program, \
+                         which a fork does not carry into a request",
+                    ));
+                }
+                let cut = crate::fork::cut(&snapshot, &said, ordinal).ok_or_else(|| {
+                    Failure::bad_request(format!("no prompt {ordinal} to fork in front of"))
+                })?;
+                if cut.prompt != *text {
+                    return Err(Failure::bad_request(
+                        "the prompt at that position is not the one this fork names; \
+                         reopen the session and fork again",
+                    ));
+                }
+                (cut.before, cut.prompt, ordinal, directories)
+            }
+            // Nothing is cut, so the words copied from another program stay where they are.
+            Take::Whole {
+                directories: listed,
+                ..
+            } => {
+                let opened = self.added_directories(&project, listed.clone())?;
+                // A rule beneath a folder the child does not open would vouch for files nothing
+                // there can open, and for whatever the name leads to if it were opened later, so
+                // it is withdrawn as a resume withdraws it (TRUST-9, SANDBOX-18).
+                // Resolved as each folder's path was, so a link in the project's does not hide
+                // the folder that holds it.
+                let here = std::fs::canonicalize(&project).unwrap_or_else(|_| project.clone());
+                for held in &directories {
+                    let reopened = opened
+                        .iter()
+                        .any(|one| one.path() == held.path() && one.identity() == held.identity());
+                    if !reopened && !here.starts_with(held.path()) {
+                        trust.withdraw_beneath(&bravebot_agent::workspace::key_of(held.path()));
+                    }
+                }
+                (snapshot.clone(), String::new(), turns_run, opened)
+            }
+        };
 
         // What the child's own transcript reads as, from the same projection a resume uses, so
         // the front-end draws the fork from what the conversation says rather than from a slice
         // of what it happened to have on screen.
-        let before = bravebot_agent::Conversation::restored(cut.before.clone()).recounted();
+        let before = bravebot_agent::Conversation::restored(kept.clone()).recounted();
         let recounted = wire::recounted(&before);
         // The first thing said in the history the child keeps, which is what titles it. Without
         // this a fork would be named after the prompt that replaced the one it was cut at, and a
         // list of forks would say nothing about where any of them came from.
-        let first_prompt = crate::fork::prompts(&before)
+        let first_said = crate::fork::prompts(&before)
             .first()
             .map(|prompt| (*prompt).to_string());
+        // A whole copy is the source's session carried on, so it goes by the source's title, which
+        // a rename may have changed since the first thing said.
+        let first_prompt = match &take {
+            Take::Before { .. } => first_said,
+            Take::Whole { .. } => Some(parent.title().to_string())
+                .filter(|title| !title.is_empty())
+                .or(titled_by)
+                .or(first_said),
+        };
 
         // Cut to the same place the conversation was: a turn's plan belongs to the turn, and the
         // child has the turns before the cut and no others.
         let todos: std::collections::BTreeMap<_, _> = todos
             .into_iter()
-            .filter(|(turn, _)| *turn <= ordinal)
+            .filter(|(turn, _)| *turn <= turns)
             .collect();
         // The child knows its map exactly when the parent did. A parent still holding the
         // question (a record written before maps were kept) hands the question down, which a
@@ -2011,11 +2117,11 @@ impl Bridge {
                 {
                     let mut forked = State::forked(
                         begun,
-                        cut.before,
+                        kept,
                         opening.trust,
                         programs,
                         directories,
-                        ordinal,
+                        turns,
                         todos.clone(),
                         first_prompt,
                     );
@@ -2088,10 +2194,10 @@ impl Bridge {
             "branch": bravebot_session::sessions::branch_of(&project),
             "said": recounted,
             "voice": voice_json(&voice),
-            "prefill": cut.prompt,
+            "prefill": prefill,
             "context": snapshot.context,
             "contextTokens": snapshot.measured,
-            "turns": ordinal,
+            "turns": turns,
             "todos": todos_json(&todos),
             "trust": { "known": known, "rules": if known { Value::from(rules) } else { Value::Null } },
             "autoVetting": auto_vetting,
@@ -2105,7 +2211,7 @@ impl Bridge {
                 "id": parent_id,
                 "directory": project.display().to_string(),
                 "title": title,
-                "prompt": ordinal,
+                "prompt": turns,
             },
         });
         merge(&mut forked, reported);
@@ -5893,6 +5999,27 @@ impl Bridge {
             .collect()
     }
 
+    /// A session in `project` with a turn that has not ended, for the adapter's tests of what is
+    /// refused beside one.
+    #[cfg(test)]
+    pub(crate) fn mint_running(&mut self, project: std::path::PathBuf) -> String {
+        let (answers, _) = std::sync::mpsc::channel();
+        let running = Running {
+            cancel: Cancel::new(),
+            answers,
+            pending: std::sync::Arc::new(std::sync::Mutex::new(None)),
+            target: 1,
+            finished: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            interjections: None,
+            actors: Default::default(),
+        };
+        let state = State::fresh(TrustStore::new(&project));
+        self.mint(Open {
+            running: Some(running),
+            ..Open::opened(project, state, true, None, false)
+        })
+    }
+
     fn mint(&mut self, session: Open) -> String {
         self.next_handle += 1;
         let handle = format!("s{}", self.next_handle);
@@ -6583,6 +6710,43 @@ fn open_named_folder(
         .directories
         .retain(|name| !folder.names.contains(name));
     Ok(added)
+}
+
+/// Where a fork's history ends.
+enum Take {
+    /// In front of the `ordinal`-th prompt, which reads `text`.
+    Before { ordinal: usize, text: String },
+    /// Where the source's does, with `directories` the only folders opened beside `directory`,
+    /// which must be the source's project.
+    Whole {
+        directory: String,
+        directories: Vec<String>,
+    },
+}
+
+/// Refuse a directory that is not `project` itself, however either is spelled.
+fn same_directory(named: &str, project: &Path) -> Result<(), Failure> {
+    // Before the file system is asked anything: on Windows asking about a share connects to its host.
+    if bravebot_filetype::network_path::is_network_path(named) {
+        return Err(Failure::bad_request(format!(
+            "{named} is a network path, and forking a session into one is refused"
+        )));
+    }
+    let found = std::fs::canonicalize(named)
+        .ok()
+        .filter(|found| found.is_dir())
+        .ok_or_else(|| {
+            Failure::new(
+                ErrorCode::NotADirectory,
+                format!("{named} is not a directory"),
+            )
+        })?;
+    if std::fs::canonicalize(project).ok() != Some(found) {
+        return Err(Failure::bad_request(format!(
+            "{named} is not the directory of the session being forked"
+        )));
+    }
+    Ok(())
 }
 
 /// `workspace`, the one a turn is about to run in, given the checkouts the session keeps, or
@@ -9234,6 +9398,267 @@ mod coverage_tests {
             "forking took the parent's answers away"
         );
         assert!(parent_state.answers.servers.is_some());
+    }
+
+    /// A bridge holding an open session on `root`, resumed from a record of three turns holding
+    /// `conversation`, after `alter` has had its state.
+    fn a_source_to_fork_whole(
+        root: &Path,
+        conversation: &bravebot_agent::conversation::Snapshot,
+        alter: impl FnOnce(&mut State),
+    ) -> (Bridge, String) {
+        let record: Record = serde_json::from_value(json!({
+            "id": "whole-parent", "directory": root, "title": "work",
+            "started": 1, "updated": 1, "turns": 3,
+            "conversation": conversation
+        }))
+        .unwrap();
+        let mut state = State::resumed(root, &record, TrustStore::new(root)).unwrap();
+        alter(&mut state);
+        let mut bridge = Bridge::new(Box::new(|_| {}));
+        let parent = bridge.mint(Open::opened(root.to_path_buf(), state, true, None, false));
+        (bridge, parent)
+    }
+
+    /// ACP-28: a fork of the whole conversation holds it as the source does, with the labels it
+    /// met, what compaction took out and the words copied from another program, and goes by the
+    /// name the source was given. It keeps the commands vouched for (RUN-9), and starts with no
+    /// rewind point, no spend, and no other answer only the source was asked.
+    ///
+    /// Rejects a fork that cuts, which the copied words refuse, one that starts a conversation as
+    /// trusted, one titled after the first thing said, one that drops a vouched command, and one
+    /// that hands on the rest of the source's state.
+    #[test]
+    fn a_whole_fork_keeps_the_labels_and_name_and_none_of_what_only_the_source_holds() {
+        if !test_profile::in_isolated_profile() {
+            return;
+        }
+        let directory = test_profile::project("fork-whole-labels");
+        std::fs::create_dir_all(&directory).unwrap();
+        let root = directory.as_path();
+        let mut conversation = bravebot_agent::Conversation::new();
+        conversation.push(bravebot_aichat::protocol::Message::user("work"));
+        let mut snapshot = conversation.snapshot();
+        snapshot.context = "untrusted".to_string();
+        snapshot.had_quarantine = Some(true);
+        snapshot.references = 7;
+        snapshot.measured = 1234;
+        let mut copied = bravebot_agent::conversation::Stored::plain(
+            bravebot_aichat::protocol::Message::user("copied from elsewhere"),
+        );
+        copied.composed = Some(bravebot_agent::conversation::Composed::Imported);
+        snapshot.archive.push(copied);
+        let command = bravebot_core::programs::Command::new("/bin/ls", Vec::new(), root);
+        let (mut bridge, parent) = a_source_to_fork_whole(root, &snapshot, |state| {
+            open_rewind_point(state, &Workspace::new(root).unwrap(), "work");
+            state.answers.programs.trust(command.clone());
+            state.tokens = 900;
+            state.spend.insert(3, 900);
+            state.answers.asked_about.record(command.clone());
+            state.answers.exposed.allow(".env");
+            state.answers.servers = Some(bravebot_agent::lsp::LanguageServers::new(root, None));
+            assert!(state.handle.as_mut().unwrap().rename("named by hand"));
+        });
+        let parents = {
+            let state = bridge.open[&parent].state.lock().unwrap();
+            assert!(
+                !state.rewind.points().is_empty(),
+                "the fixture has no point"
+            );
+            serde_json::to_value(state.conversation.snapshot()).unwrap()
+        };
+
+        // ACP-9: refused from its text, for a caller that did not ask first.
+        let refused = bridge
+            .fork_whole(&parent, "//server/share", Vec::new())
+            .unwrap_err();
+        assert!(refused.message.contains("network path"), "{refused:?}");
+
+        let forked = bridge
+            .fork_whole(&parent, root.to_str().unwrap(), Vec::new())
+            .unwrap();
+
+        assert_eq!(forked["context"], "untrusted", "{forked}");
+        assert_eq!(forked["turns"], 3, "{forked}");
+        let child = &bridge.open[forked["session"].as_str().unwrap()];
+        let state = child.state.lock().unwrap();
+        assert_eq!(
+            serde_json::to_value(state.conversation.snapshot()).unwrap(),
+            parents
+        );
+        assert_eq!(parents["context"], "untrusted");
+        assert_eq!(parents["references"], 7);
+        assert_eq!(parents["archive"].as_array().map(Vec::len), Some(1));
+        assert_eq!(state.turns, 3);
+        assert_eq!(state.first_prompt.as_deref(), Some("named by hand"));
+        assert!(state.rewind.points().is_empty(), "a rewind point came too");
+        assert_eq!((state.tokens, state.spend.len()), (0, 0));
+        assert_eq!(
+            state.answers.asked_about,
+            bravebot_core::programs::AskedAbout::new()
+        );
+        assert!(!state.answers.exposed.holds(".env"));
+        assert!(state.answers.servers.is_none());
+        assert_eq!(
+            state.answers.programs,
+            bravebot_core::programs::TrustedPrograms::from_iter([command]),
+            "a command vouched for in the source was dropped"
+        );
+    }
+
+    /// ACP-28: a whole fork into a network path is refused by the bridge from its text, before the
+    /// file system is asked about it. On a Unix host `//dir` is `/dir`, so the last spelling is the
+    /// source's own project: a fork that resolved it first would open.
+    #[test]
+    fn a_whole_fork_refuses_a_network_path_without_asking_the_file_system() {
+        if !test_profile::in_isolated_profile() {
+            return;
+        }
+        let directory = test_profile::project("fork-whole-network");
+        std::fs::create_dir_all(&directory).unwrap();
+        let root = std::fs::canonicalize(&directory).unwrap();
+        let mut conversation = bravebot_agent::Conversation::new();
+        conversation.push(bravebot_aichat::protocol::Message::user("work"));
+        let (mut bridge, parent) = a_source_to_fork_whole(&root, &conversation.snapshot(), |_| {});
+        let mut spellings = vec![r"\\host\share\x".to_string(), "//host/share/x".to_string()];
+        if cfg!(unix) {
+            spellings.push(format!("/{}", root.display()));
+        }
+        for named in spellings {
+            let refused = bridge.fork_whole(&parent, &named, Vec::new()).unwrap_err();
+            assert_eq!(refused.code, ErrorCode::BadRequest, "{named}: {refused:?}");
+            assert!(
+                refused.message.contains("network path"),
+                "{named}: {refused:?}"
+            );
+            assert_eq!(bridge.open.len(), 1, "{named}: a refused fork opened one");
+        }
+    }
+
+    /// ACP-28: the source's project and the directory named are compared as paths, not as the text
+    /// they draw as. A byte that is not text draws as U+FFFD, so a comparison of drawn text would
+    /// fork into the directory that is really named that.
+    ///
+    /// Linux only, since the other hosts make no such name.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_whole_fork_refuses_a_directory_whose_name_only_draws_as_the_sources() {
+        use std::os::unix::ffi::OsStrExt;
+        if !test_profile::in_isolated_profile() {
+            return;
+        }
+        let holding = test_profile::project("fork-whole-lossy");
+        let source = holding.join(std::ffi::OsStr::from_bytes(b"dir-\xff"));
+        let lookalike = holding.join("dir-\u{FFFD}");
+        std::fs::create_dir_all(&source).unwrap();
+        std::fs::create_dir_all(&lookalike).unwrap();
+        let link = holding.join("link");
+        std::os::unix::fs::symlink(&source, &link).unwrap();
+        let mut conversation = bravebot_agent::Conversation::new();
+        conversation.push(bravebot_aichat::protocol::Message::user("work"));
+        let (mut bridge, parent) = a_source_to_fork_whole(&link, &conversation.snapshot(), |_| {});
+
+        let refused = bridge
+            .fork_whole(&parent, lookalike.to_str().unwrap(), Vec::new())
+            .unwrap_err();
+        assert_eq!(refused.code, ErrorCode::BadRequest, "{refused:?}");
+        assert!(
+            refused
+                .message
+                .contains("is not the directory of the session"),
+            "{refused:?}"
+        );
+        assert_eq!(bridge.open.len(), 1, "a refused fork opened one");
+    }
+
+    /// ACP-28, TRUST-9: the rules beneath a folder of the source's that the fork does not open are
+    /// withdrawn, and a distrust there stays. A folder the fork's request lists keeps its rules,
+    /// and a folder holding the project takes none of the project's with it.
+    ///
+    /// Rejects a fork that carries a yes for a folder nothing opened, one that withdraws the rules
+    /// of a folder it did open, and one that forgets the project's own.
+    #[test]
+    fn a_whole_fork_keeps_no_yes_beneath_a_folder_it_does_not_open() {
+        if !test_profile::in_isolated_profile() {
+            return;
+        }
+        let holding = test_profile::project("fork-whole-rules");
+        let directory = holding.join("project");
+        let beside = holding.with_file_name("fork-whole-rules-beside");
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::create_dir_all(&beside).unwrap();
+        let root = std::fs::canonicalize(&directory).unwrap();
+        let root = root.as_path();
+        let holding = std::fs::canonicalize(&holding).unwrap();
+        let beside = std::fs::canonicalize(&beside).unwrap();
+        let trusted = bravebot_agent::workspace::key_of(&beside.join("trusted"));
+        let distrusted = bravebot_agent::workspace::key_of(&beside.join("distrusted"));
+        let mut conversation = bravebot_agent::Conversation::new();
+        conversation.push(bravebot_aichat::protocol::Message::user("work"));
+        let listed = vec![beside.display().to_string(), holding.display().to_string()];
+        let added = Bridge::new(Box::new(|_| {}))
+            .added_directories(root, listed)
+            .unwrap();
+        let (mut bridge, parent) =
+            a_source_to_fork_whole(root, &conversation.snapshot(), |state| {
+                state.directories = added;
+                state.answers.trust.trust(&trusted);
+                state.answers.trust.distrust(&distrusted);
+                state.answers.trust.trust("notes.md");
+            });
+        let rules_of = |bridge: &mut Bridge, listed: Vec<String>| {
+            let forked = bridge
+                .fork_whole(&parent, root.to_str().unwrap(), listed)
+                .unwrap();
+            let child = &bridge.open[forked["session"].as_str().unwrap()];
+            let state = child.state.lock().unwrap();
+            let trust = state.answers.trust.clone();
+            (
+                trust.is_trusted(&trusted),
+                trust.is_trusted(&distrusted),
+                trust.is_trusted("notes.md"),
+                state.directories.len(),
+            )
+        };
+
+        assert_eq!(rules_of(&mut bridge, Vec::new()), (false, false, true, 0));
+        assert_eq!(
+            rules_of(&mut bridge, vec![beside.display().to_string()]),
+            (true, false, true, 1)
+        );
+
+        // A folder that is listed, but whose name now leads to another directory than the source
+        // opened, is not the folder the yes was given for.
+        #[cfg(unix)]
+        {
+            std::fs::rename(&beside, beside.with_extension("moved")).unwrap();
+            std::fs::create_dir(&beside).unwrap();
+            assert_eq!(
+                rules_of(&mut bridge, vec![beside.display().to_string()]),
+                (false, false, true, 1)
+            );
+        }
+
+        // A folder holds the session's directory however the session names that directory.
+        #[cfg(unix)]
+        {
+            let link = holding.with_file_name("fork-whole-rules-link");
+            std::os::unix::fs::symlink(root, &link).unwrap();
+            let above = bravebot_agent::workspace::key_of(&holding.join("above"));
+            let added = Bridge::new(Box::new(|_| {}))
+                .added_directories(&link, vec![holding.display().to_string()])
+                .unwrap();
+            let (mut bridge, parent) =
+                a_source_to_fork_whole(&link, &conversation.snapshot(), |state| {
+                    state.directories = added;
+                    state.answers.trust.trust(&above);
+                });
+            let forked = bridge
+                .fork_whole(&parent, link.to_str().unwrap(), Vec::new())
+                .unwrap();
+            let child = &bridge.open[forked["session"].as_str().unwrap()];
+            assert!(child.state.lock().unwrap().answers.trust.is_trusted(&above));
+        }
     }
 
     /// MODE-14, AUTO-1: a session opened from a record says it reaches auto as `session.new` does:
