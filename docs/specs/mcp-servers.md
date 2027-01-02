@@ -1547,7 +1547,13 @@ person was asked is left as it is, and the server is not moved. The call is then
 the server now is, once: a second hop off the new destination is refused and not asked about. A
 line then says the server moved, since the move outlasts the prompt.
 
-The rewrite changes the address and nothing else. The tool filters ([SERVERS-17](#SERVERS-17)), the
+The rewrite changes the address and leaves out `trusted` ([SERVERS-32](#SERVERS-32)) and
+`result_shapes` ([SERVERS-33](#SERVERS-33)), and changes nothing else. Those two keys have the
+planner read what a server answers, and the person wrote them of the server at the old address,
+while the question a yes answers asks only where the server is. So from the move on no result is
+released by either, in the session that moved the server or a later one, until the person writes the
+key into a declaration of the new address themselves. Where the declaration had either, a line says
+so. The tool filters ([SERVERS-17](#SERVERS-17)), the
 variables that name the headers and the bearer token, the bounds ([SERVERS-15](#SERVERS-15)) and
 whether every call is asked about ([SERVERS-21](#SERVERS-21)) and whether each call is sent the number of its run ([SERVERS-31](#SERVERS-31)) stay as the person wrote them. The
 digest recorded in `mcp-approved` is that of the declaration written, and it is the digest the
@@ -1628,6 +1634,9 @@ same line a no gives.
 `verified-by: bravebot_agent::servers::a_remote_server_is_started_sending_the_headers_its_declaration_names_and_holds_them_for_a_move`
 `verified-by: bravebot_agent::servers::a_server_moved_at_its_handshake_keeps_everything_but_its_address`
 `verified-by: bravebot_config::mcp::a_move_changes_the_address_of_a_remote_declaration_and_nothing_else`
+`verified-by: bravebot_config::mcp::a_move_leaves_out_the_keys_that_release_results`
+`verified-by: bravebot_agent::mcp::a_server_moved_during_a_turn_keeps_neither_key_that_releases_its_results`
+`verified-by: bravebot_agent::servers::a_server_moved_at_its_handshake_keeps_neither_key_that_releases_its_results`
 `verified-by: bravebot_agent::servers::a_handshake_redirected_off_its_declaration_is_moved_on_a_yes`
 `verified-by: bravebot_agent::servers::a_handshake_redirected_off_its_declaration_starts_nothing_on_a_no`
 `verified-by: bravebot_agent::servers::only_a_y_moves_a_server_on_the_handshake_road`
@@ -3802,7 +3811,9 @@ the person chooses it for a server they control.
   `trusted`
   among the fields that changed ([SERVERS-5](#SERVERS-5)). The release is granted only while the
   declaration the server runs under has the digest it was started under, so a server moved to
-  another address ([SERVERS-11](#SERVERS-11)) or replaced is not released from the time it moved. The release also holds only while the tool list stands as the person
+  another address ([SERVERS-11](#SERVERS-11)) or replaced is not released from the time it moved, and
+  the declaration a move writes has neither `trusted` nor `result_shapes`, so no later session releases
+  it either. The release also holds only while the tool list stands as the person
   vouched for it, so a list that changed ([MCP-12](mcp.md#MCP-12)) releases nothing until it is
   vouched for again. The command, arguments, directory and address are part of the digest, so a
   change to any of them is an unapproved server and nobody starts it.

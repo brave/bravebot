@@ -453,6 +453,7 @@ fr:mcp-image-refused
 fr:mcp-image-unpinned
 fr:mcp-list-plugin-unusable
 fr:mcp-list-plugins
+fr:mcp-move-not-released
 fr:mcp-oauth-scope-needs-a-scope
 fr:mcp-openshell
 fr:mcp-openshell-needs-an-image

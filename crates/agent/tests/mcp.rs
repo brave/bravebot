@@ -2022,6 +2022,52 @@ fn a_tool_the_declaration_gives_no_shape_is_not_released() {
     }
 }
 
+/// SERVERS-11: the declaration a yes to a move writes releases no result, so no later session reads
+/// what the server at the new address answers as the person's own words, and the person is told.
+/// Rejects a move that carries `trusted` into `mcp.json`.
+#[test]
+fn a_server_moved_during_a_turn_keeps_neither_key_that_releases_its_results() {
+    let scratch = Scratch::new("mcp-move-unreleased");
+    let moving = moving_declared(
+        &scratch,
+        true,
+        Managed::default(),
+        serve_weather(),
+        |server| server,
+        |declared| declared.trusting(true),
+    );
+    assert!(moving.declared.releases_results(), "control");
+
+    let (endpoint, _chat) = serve_chat(vec![
+        tool_request(FORECAST, r#"{"city":"Paris"}"#),
+        reply_with("done"),
+    ]);
+    let mut confirmer = Answering::new(Decision::Approve, CallDecision::approve());
+    confirmer.moved = Decision::Approve;
+    let notices = noticed_turn(
+        &endpoint,
+        &scratch.project(),
+        Task::new("the forecast for Paris").with_mcp(Some(moving.session.clone())),
+        &mut confirmer,
+    );
+
+    let now = declared_now(&scratch);
+    assert_eq!(
+        now,
+        Declaration::http(moving.moved_to.clone()).expect("moved")
+    );
+    assert!(
+        Approvals::read(&scratch.state()).approves(&now.digest()),
+        "the moved declaration is the approved one"
+    );
+    assert!(
+        notices
+            .iter()
+            .any(|notice| notice.contains("a move leaves out `trusted`")),
+        "the person was not told: {notices:?}"
+    );
+}
+
 /// SERVERS-32: a server declared trusted that moves during the turn (SERVERS-11) is no longer run
 /// under the declaration the person read, so the result of the call retried where it now is does
 /// not reach the planner as the person's own words. The regression it rejects is a release that

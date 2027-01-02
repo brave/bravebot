@@ -826,8 +826,10 @@ KiB. A shape that breaks one of these is refused for that server, and a server c
 The approval question, `get` and `list` say in full that the server's results are read as
 your words, or which tools have a shape, and draw the words of a shape apart from bravebot's own
 ones. Setting either key on a server you already approved asks the approval question again, with
-the key named as the field that changed. A server that moved to another address, or whose list of
-tools changed after you vouched for it, is not read this way until you approve it again. A delegate
+the key named as the field that changed. A [move](#what-a-server-can-reach) leaves both keys out of
+the entry, so a moved server's results are not read this way until you set the key again at its new
+address and approve it. A server whose list of
+tools changed after you vouched for it is not read this way until you approve it again. A delegate
 that holds the server is shown a result as the session is, and one that does not hold it has no
 result. The desktop application's connector page says the same line under a connector that has
 the key and keeps it when you edit the connector.
@@ -934,8 +936,11 @@ asked whether the server moved:
 A redirect met during a turn is asked about there. One met as the session starts the server is
 asked at the terminal before the session opens. A yes makes the handshake at the new address and
 only then rewrites the entry in `~/.bravebot/mcp.json` and approves it. The entry changes its
-address and nothing else: its tool filters, its header and bearer variables, its time limits and
-`--ask-every-call` and `--send-delegate-number` stay as you wrote them. Its list of tools is put to
+address and leaves out `trusted` and `result_shapes`, and nothing else: its tool filters, its header
+and bearer variables, its time limits and `--ask-every-call` and `--send-delegate-number` stay as you
+wrote them. The two keys that are left out have bravebot read what the server answers, and you
+wrote them of the old address, so a line says so where the entry had either. Set the key again to
+have the new address read that way. Its list of tools is put to
 you again when a session next starts it, since the list you said yes to was read at the old
 address. A yes does not move it to an address a declaration cannot hold, or to a host your
 organization's settings refuse. A no changes nothing: the call is refused, or the server is not

@@ -672,6 +672,10 @@ pub fn reach<A: Asker + ?Sized>(
                 continue;
             };
             if moved(answering, moving, &mut notes) {
+                if moving.unreleased {
+                    notes
+                        .push(t!(mcp_move_not_released, alias = moving.alias.as_str()).to_string());
+                }
                 started.push(server);
             }
         }
@@ -902,6 +906,9 @@ struct Moving {
     from: Digest,
     url: String,
     declaration: Declaration,
+    /// Whether the declaration released results before the move, which the moved one does not
+    /// (SERVERS-11).
+    unreleased: bool,
 }
 
 /// Put each handshake that was redirected off its declaration to the person, and say where each
@@ -963,6 +970,7 @@ fn moves<A: Asker + ?Sized>(
         else {
             continue;
         };
+        let unreleased = hop.declaration.releases_results();
         let declaration = match hop.declaration.moved_to(url.clone()) {
             Ok(declaration) => declaration,
             Err(problem) => {
@@ -986,6 +994,7 @@ fn moves<A: Asker + ?Sized>(
             from: hop.declared,
             url,
             declaration,
+            unreleased,
         });
     }
     moving
@@ -9253,6 +9262,29 @@ while {answering}"#
             Stream::Null,
         );
         (reached, String::from_utf8(person.screen).expect("screen"))
+    }
+
+    /// SERVERS-11: a yes to a move at the handshake is about an address, so the declaration it
+    /// writes and starts the server under releases no result, and the person is told. Rejects a
+    /// move that carries `trusted` to the new address.
+    #[test]
+    fn a_server_moved_at_its_handshake_keeps_neither_key_that_releases_its_results() {
+        let redirected =
+            redirected_declaring("cli-servers-move-unreleased", |bare| bare.trusting(true));
+        assert!(redirected.declared.releases_results(), "control");
+
+        let (reached, _) = reached_redirected(&redirected, Asking::Person, true, true, "y\n");
+
+        assert_eq!(
+            reached.notes,
+            vec![
+                t!(mcp_move_moved, alias = "weather").to_string(),
+                t!(mcp_move_not_released, alias = "weather").to_string(),
+            ]
+        );
+        let now = Declaration::http(redirected.moved_to.clone()).expect("moved");
+        assert_eq!(declared_in(&redirected.home), now);
+        assert!(Approvals::read(&redirected.home).approves(&now.digest()));
     }
 
     fn declared_in(home: &Path) -> Declaration {

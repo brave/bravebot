@@ -1908,6 +1908,10 @@ impl Session {
         }
         *held(&server.connection) = Connection::Http(moved);
         *held(&server.declaration) = digest;
+        // Only for the move that ends the release, not a later one of the same server.
+        if server.released_under == Some(from) {
+            reporter.notice(t!(mcp_move_not_released, alias = alias));
+        }
         true
     }
 }
