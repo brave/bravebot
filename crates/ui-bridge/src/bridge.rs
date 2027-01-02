@@ -9535,6 +9535,42 @@ mod coverage_tests {
         }
     }
 
+    /// ACP-28: the source's project and the directory named are compared as paths, not as the text
+    /// they draw as. A byte that is not text draws as U+FFFD, so a comparison of drawn text would
+    /// fork into the directory that is really named that.
+    ///
+    /// Linux only, since the other hosts make no such name.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_whole_fork_refuses_a_directory_whose_name_only_draws_as_the_sources() {
+        use std::os::unix::ffi::OsStrExt;
+        if !test_profile::in_isolated_profile() {
+            return;
+        }
+        let holding = test_profile::project("fork-whole-lossy");
+        let source = holding.join(std::ffi::OsStr::from_bytes(b"dir-\xff"));
+        let lookalike = holding.join("dir-\u{FFFD}");
+        std::fs::create_dir_all(&source).unwrap();
+        std::fs::create_dir_all(&lookalike).unwrap();
+        let link = holding.join("link");
+        std::os::unix::fs::symlink(&source, &link).unwrap();
+        let mut conversation = bravebot_agent::Conversation::new();
+        conversation.push(bravebot_aichat::protocol::Message::user("work"));
+        let (mut bridge, parent) = a_source_to_fork_whole(&link, &conversation.snapshot(), |_| {});
+
+        let refused = bridge
+            .fork_whole(&parent, lookalike.to_str().unwrap(), Vec::new())
+            .unwrap_err();
+        assert_eq!(refused.code, ErrorCode::BadRequest, "{refused:?}");
+        assert!(
+            refused
+                .message
+                .contains("is not the directory of the session"),
+            "{refused:?}"
+        );
+        assert_eq!(bridge.open.len(), 1, "a refused fork opened one");
+    }
+
     /// ACP-28, TRUST-9: the rules beneath a folder of the source's that the fork does not open are
     /// withdrawn, and a distrust there stays. A folder the fork's request lists keeps its rules,
     /// and a folder holding the project takes none of the project's with it.

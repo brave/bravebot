@@ -451,10 +451,11 @@ shorten, was stopped, or failed, the result is the sentence the terminal ends it
 text and ends the prompt the same way.
 
 **While a prompt runs.** A prompt, a command or not, sent while another is running is refused with
-invalid parameters, and the running prompt goes on. The one exception is the running prompt sent
-again under its idempotency key, which waits for it ([ACP-26](#ACP-26)). The refusal does not
-depend on the text: the first block is parsed, which reads nothing, and the refusal is made before
-the command is looked up or carried out, so a command is never carried out in the middle of a turn.
+invalid parameters, and the running prompt goes on. The exception is a prompt sent again unchanged
+under a key the session has recorded, which waits or is answered from its record
+([ACP-26](#ACP-26)). The refusal does not depend on the text: the first block is parsed, which reads
+nothing, and the refusal is made before the command is looked up or carried out, so a command is
+never carried out in the middle of a turn.
 
 **Bypass.** `session/set_mode` still refuses `bypass` and every word but the three of
 [ACP-7](#ACP-7). No command in the list changes the mode.
@@ -1218,4 +1219,5 @@ never prompted leaves none.
 `verified-by: bravebot_ui_bridge::bridge::a_whole_fork_keeps_the_labels_and_name_and_none_of_what_only_the_source_holds`
 `verified-by: bravebot_ui_bridge::bridge::a_whole_fork_keeps_no_yes_beneath_a_folder_it_does_not_open`
 `verified-by: bravebot_ui_bridge::bridge::a_whole_fork_refuses_a_network_path_without_asking_the_file_system`
+`verified-by: bravebot_ui_bridge::bridge::a_whole_fork_refuses_a_directory_whose_name_only_draws_as_the_sources`
 `verified-by: bravebot_ui_bridge::checkouts::a_fork_starts_with_no_checkout_and_the_session_it_was_cut_from_keeps_its_own`
