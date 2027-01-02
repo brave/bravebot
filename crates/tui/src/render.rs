@@ -974,12 +974,15 @@ pub fn draw(frame: &mut Frame, session: &Session) -> Laid {
     // behind it, and a turn goes on being drawn there. Recorded, so a press that lands on it is
     // the panel's and not the frame's (MOUSE-45).
     if let Some(picking) = session.picking() {
+        // What it covers of the box has not been shown (LINK-4).
+        laid.box_shown = None;
         picking.draw(frame);
         laid.targets.extend(picking.popup(frame.area()).recorded());
     }
     // The menu a right click opened is drawn over the picker as over the frame, and holds the input
     // as a picker does (MOUSE-52).
     if let Some(open) = session.menu() {
+        laid.box_shown = None;
         laid.targets.extend(menu::draw_menu(frame, open).recorded());
     }
     // Last, over everything, where the pointer is over a target that says what a click on it does
@@ -1152,7 +1155,9 @@ fn draw_frame(frame: &mut Frame, session: &Session) -> Laid {
     .filter(|(_, rect)| !rect.is_empty())
     .collect();
     laid.targets.extend(draw_status(frame, areas[1], session));
-    laid.targets.extend(draw_input(frame, areas[2], session));
+    let (input_targets, box_shown) = draw_input(frame, areas[2], session);
+    laid.targets.extend(input_targets);
+    laid.box_shown = box_shown;
     draw_previews(frame, areas[3], &thumbs);
     frame.render_widget(Paragraph::new(beneath), areas[4]);
     laid.targets.extend(queued_prompts(
@@ -1170,7 +1175,7 @@ fn draw_frame(frame: &mut Frame, session: &Session) -> Laid {
         (Some(_), Some(window)) => laid.rows.saturating_sub(window.top + window.area.height),
         _ => session.rows_below(),
     };
-    let (hints, taken) = draw_hint(frame, hint_row, session, below);
+    let (hints, taken) = draw_hint(frame, hint_row, session, below, laid.box_shown.as_ref());
     laid.targets.extend(hints);
     laid.hint_row = Some(crate::state::HintRow {
         area: hint_row,
@@ -1306,7 +1311,7 @@ fn draw_without_a_session(frame: &mut Frame, session: &Session) -> Laid {
             list,
         ),
     }
-    let input_targets = draw_input(frame, input, session);
+    let (input_targets, box_shown) = draw_input(frame, input, session);
     frame.render_widget(Paragraph::new(beneath), offered_area);
     let hint = if list_pane.is_some() {
         t!(bots_hint, chord = session.bindings().panes_name())
@@ -1329,6 +1334,7 @@ fn draw_without_a_session(frame: &mut Frame, session: &Session) -> Laid {
         ..Laid::default()
     };
     laid.offered_first = offered_first;
+    laid.box_shown = box_shown;
     laid.targets.extend(input_targets);
     laid.targets.extend(hint_targets);
     laid.targets.extend(offered_picks(

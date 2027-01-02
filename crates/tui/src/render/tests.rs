@@ -10733,7 +10733,8 @@ fn the_hint_line_names_the_link_and_gives_the_length_of_a_long_prompt() {
 
     let mut session = Session::new("none");
     session.prefill_from_link(&"a".repeat(1500));
-    let long = hint_row_at(&session, 140, 24);
+    // Wide enough for the box to show all of it, which is when the line asks for a review.
+    let long = hint_row_at(&session, 200, 24);
     assert!(long.contains("1500 characters"), "{long}");
     assert!(long.contains("review"), "{long}");
 

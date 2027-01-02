@@ -800,6 +800,8 @@ impl Session {
         let attached = self.attachments_named(prompt);
         let pasted = self.pasted_named(prompt);
         self.settle_staged();
+        // Sent, so there is nothing left to hold back. A link's line put aside is kept for its return.
+        self.link.take_if(|link| link.holds(prompt));
         self.set_input(String::new());
         (attached, pasted)
     }

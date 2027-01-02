@@ -13,7 +13,7 @@
 
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
-use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+use unicode_width::UnicodeWidthStr;
 
 /// Rows the input may occupy before it scrolls instead of growing.
 ///
@@ -83,7 +83,15 @@ pub fn wrap(text: &str, width: usize, caret: usize) -> Wrapped {
     // Where the current row could be split, and how wide it was at that point.
     let mut last_space: Option<(usize, usize)> = None;
 
+    // Each cluster's columns, on the character it begins with: the box draws by the cluster.
+    let mut clusters = clusters_at(text).into_iter().peekable();
+
     for (index, c) in text.char_indices() {
+        while clusters.next_if(|&(from, ..)| from < index).is_some() {}
+        let c_width = clusters
+            .next_if(|&(from, ..)| from == index)
+            .map_or(0, |(_, _, columns)| columns);
+
         if c == '\n' {
             rows.push(std::mem::take(&mut row));
             starts.push(row_start);
@@ -92,9 +100,6 @@ pub fn wrap(text: &str, width: usize, caret: usize) -> Wrapped {
             last_space = None;
             continue;
         }
-
-        // Control characters have no width and would corrupt the column count.
-        let c_width = c.width().unwrap_or(0);
 
         if row_width + c_width > width {
             match last_space {

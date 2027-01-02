@@ -7856,6 +7856,11 @@ deep-link-started-in-home = The link named { $dir }, which is not a directory yo
 # Under the box while the words an outside link put there are still in it.
 deep-link-banner = Prompt from an external link, not sent yet  ·  read it, then Enter sends it
 deep-link-banner-long = Prompt from an external link, { $count } characters, not sent  ·  scroll and review it all first
+deep-link-banner-unshown = External link, { $count } characters, not all shown or sent  ·  Enter shows more
+deep-link-blank-lines-removed = { $count ->
+    [one] removed { $count } blank line from that link's prompt
+   *[other] removed { $count } blank lines from that link's prompt
+    }
 
 ## Choosing one of the signed-in accounts' models at a start that nothing serves
 

@@ -25,6 +25,8 @@ mod editing;
 mod entry;
 mod files;
 mod hover;
+mod link;
+pub use link::BoxShown;
 mod menu;
 mod names;
 mod open_loops;
@@ -392,9 +394,9 @@ pub struct Session {
     /// so a line typed after the enhancement was wiped out never has an older one put back over it.
     /// The line as the box held it, so a paste folded behind a marker comes back behind it.
     enhanced: Option<String>,
-    /// How many characters the text a link put in the box was, while the box still holds it
+    /// The words a link put in the box and what has been drawn of them, until they are sent
     /// (LINK-4).
-    link_prompt: Option<usize>,
+    link: Option<link::Link>,
     /// The prompt a new session is to begin with, once the session [`Session::hand_over`] named has
     /// been set up, and the next pass of the loop sends it.
     handed_over: Option<String>,
@@ -1571,7 +1573,7 @@ impl Session {
             shell: false,
             handoff: false,
             enhanced: None,
-            link_prompt: None,
+            link: None,
             handed_over: None,
             shell_private: false,
             shortcuts: false,
@@ -3331,7 +3333,9 @@ impl Session {
     pub fn drop_a_wiped_handoff(&mut self) {
         if self.input.trim().is_empty() {
             self.handoff = false;
-            self.link_prompt = None;
+            if let Some(link) = self.link.as_mut() {
+                link.held = false;
+            }
         }
     }
 
@@ -3349,17 +3353,24 @@ impl Session {
         if cleaned.trim().is_empty() {
             return;
         }
+        let (cleaned, blank) = without_blank_runs(&cleaned);
+        if blank > 0 {
+            self.note(t!(deep_link_blank_lines_removed, count = blank));
+        }
         // Written whole rather than folded behind a marker, which `paste_text` does for a long
         // paste: the point of the banner is that the person reads what is in the box, and a marker
         // would hide the words a page chose behind a label that Enter then expands.
         self.paste(&cleaned);
-        self.link_prompt = Some(cleaned.chars().count());
+        self.link = Some(link::Link::new(cleaned.chars().count(), &self.input));
     }
 
     /// The length of the text a link put in the box, while the box holds anything: the banner under
     /// the line is drawn for as long as this answers (LINK-4).
     pub fn link_prompt(&self) -> Option<usize> {
-        self.link_prompt.filter(|_| !self.input.trim().is_empty())
+        self.link
+            .as_ref()
+            .filter(|link| !self.input.trim().is_empty() && link.holds(&self.input))
+            .map(|link| link.characters)
     }
 
     /// Take the brief as the person left it, to start a new session from.
@@ -5254,6 +5265,24 @@ fn shown(text: &str) -> String {
         out.push('\u{2026}');
     }
     out
+}
+
+/// `text` with each run of blank lines cut to one empty line, and how many lines that removed. A run
+/// of them pushes the words above it out of the box (LINK-4).
+fn without_blank_runs(text: &str) -> (String, usize) {
+    let mut kept: Vec<&str> = Vec::new();
+    let mut removed = 0;
+    let mut after_blank = false;
+    for line in text.split('\n') {
+        let blank = line.trim().is_empty();
+        if blank && after_blank {
+            removed += 1;
+        } else {
+            kept.push(if blank { "" } else { line });
+        }
+        after_blank = blank;
+    }
+    (kept.join("\n"), removed)
 }
 
 #[cfg(test)]

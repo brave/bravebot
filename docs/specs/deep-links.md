@@ -133,20 +133,46 @@ nothing else is left ([PASTE-10](pasting.md#PASTE-10)). Unlike a paste a long on
 a marker ([PASTE-1](pasting.md#PASTE-1)), since a marker is a label for words the box then does not
 show and these are the words a page chose. Nothing sends it, and nothing queues it: it waits for
 Enter. While the box holds anything, the line under it says that the words
-came from an external link and are not sent. Over 1000 characters it says how many there are and asks
-for a scroll and a review, since that is more than the box shows. The line goes when the words are
-sent or the box is emptied, and does not come back over what is typed afterwards. A `prompt` that is
-only whitespace puts nothing in the box and draws no line.
+came from an external link and are not sent. A run of blank or whitespace-only lines is cut to one
+empty line, and how many lines that removed is said.
+
+Enter does not send or queue the words until every row of them has been drawn in the box, measured in
+rows as they are wrapped to the box on screen and not in characters. The box opens on the last rows.
+Each Enter pressed while a row has never been drawn moves the caret so that the box draws the next
+undrawn rows, and the line says not all of it has been shown. A row counts once a frame has drawn it
+in a box nothing was drawn over, however the caret got there, and text changed since counts as not
+drawn. The enhance key is held back in the same way, since it hands the words to a model.
+
+Once all of it has been drawn, over 1000 characters the line says how many there are and asks for a
+review. The line goes when the words are sent or the box is emptied, and does not come back over what
+is typed afterwards. Words put aside with the stash key and brought back unchanged, or joined under
+queued lines taken back, are still the link's, and so are words not yet all drawn that are put back into an emptied box. A `prompt` that is only whitespace puts nothing in the box and draws no line.
 
 **Why.** The person has to see the words before the planner does, and has to be told they are not
-theirs. A session that sent them would act on a page's request before anybody read it. A long prompt
-is where a request hides: the box shows the first rows and the person presses Enter on the rest.
+theirs. A session that sent them would act on a page's request before anybody read it. A tall prompt
+is where a request hides: the box shows its last rows and the person presses Enter on the ones above,
+which a count of characters does not catch when a few words are padded with newlines.
 
 `verified-by: bravebot_tui::app::tests::remainder::the_words_a_link_carries_are_in_the_box_and_are_not_sent`
 `verified-by: bravebot_tui::app::tests::remainder::the_banner_goes_when_the_words_are_sent_or_cleared_and_stays_gone`
 `verified-by: bravebot_tui::app::tests::remainder::a_link_with_no_words_leaves_the_box_empty`
 `verified-by: bravebot_tui::app::tests::remainder::a_long_link_prompt_is_written_whole_and_not_folded`
 `verified-by: bravebot_tui::render::tests::the_hint_line_names_the_link_and_gives_the_length_of_a_long_prompt`
+`verified-by: bravebot_tui::app::tests::remainder::enter_does_not_send_a_link_prompt_whose_first_rows_were_never_drawn`
+`verified-by: bravebot_tui::app::tests::remainder::every_row_of_a_tall_link_prompt_is_drawn_before_it_can_be_sent`
+`verified-by: bravebot_tui::app::tests::remainder::a_link_prompt_no_frame_has_drawn_is_not_sent`
+`verified-by: bravebot_tui::app::tests::remainder::a_running_turn_does_not_queue_a_link_prompt_that_was_not_all_drawn`
+`verified-by: bravebot_tui::app::tests::remainder::a_link_prompt_put_aside_and_brought_back_is_still_held`
+`verified-by: bravebot_tui::app::tests::remainder::a_link_prompt_under_a_line_taken_back_is_still_held`
+`verified-by: bravebot_tui::app::tests::remainder::a_link_prompt_wiped_and_put_back_is_still_held`
+`verified-by: bravebot_tui::app::tests::remainder::a_drawn_link_prompt_put_aside_and_brought_back_is_still_named`
+`verified-by: bravebot_tui::app::tests::remainder::typing_after_a_link_prompt_is_backspaced_away_is_not_the_link`
+`verified-by: bravebot_tui::app::tests::remainder::every_row_of_a_wrapped_link_prompt_is_drawn_before_it_can_be_sent`
+`verified-by: bravebot_tui::app::tests::remainder::the_enhance_key_does_not_take_a_link_prompt_that_was_not_all_drawn`
+`verified-by: bravebot_tui::app::tests::remainder::link_rows_drawn_under_something_else_are_not_shown`
+`verified-by: bravebot_tui::app::tests::remainder::a_link_prompt_in_a_box_with_no_room_for_text_is_not_sent`
+`verified-by: bravebot_tui::app::tests::remainder::a_link_prompt_cannot_push_words_off_the_side_of_the_box`
+`verified-by: bravebot_tui::app::tests::remainder::runs_of_blank_lines_in_a_link_prompt_are_cut_and_counted`
 
 <a id="LINK-5"></a>
 ### LINK-5: sent, the words are the person's, on the footing of a paste

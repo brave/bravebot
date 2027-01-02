@@ -781,11 +781,18 @@ fn the_words_a_link_carries_are_in_the_box_and_are_not_sent() {
 fn the_banner_goes_when_the_words_are_sent_or_cleared_and_stays_gone() {
     let mut session = Session::new("none");
     session.prefill_from_link("fix it");
+    drawn(&mut session, 100, 24);
     handle_key(&mut session, key(KeyCode::Char('!')));
     assert!(
         session.link_prompt().is_some(),
         "an edit took the banner off the rest"
     );
+    // What was typed has not been drawn yet, though every word before it has.
+    assert_eq!(
+        handle_key(&mut session, key(KeyCode::Enter)),
+        Action::Redraw
+    );
+    drawn(&mut session, 100, 24);
 
     assert_eq!(
         handle_key(&mut session, key(KeyCode::Enter)),
@@ -828,6 +835,326 @@ fn a_long_link_prompt_is_written_whole_and_not_folded() {
         last_note(&hidden),
         t!(paste_invisible_removed, count = 2),
         "a prompt that was only invisible characters went unsaid"
+    );
+}
+
+/// A frame of the session as the loop draws one, its layout taken back, and what it shows.
+fn drawn(session: &mut Session, width: u16, height: u16) -> String {
+    let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height))
+        .expect("terminal");
+    let mut laid = crate::state::Laid::default();
+    terminal
+        .draw(|frame| laid = crate::render::draw(frame, session))
+        .expect("draw succeeds");
+    session.note_layout(laid);
+    terminal
+        .backend()
+        .buffer()
+        .content()
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect()
+}
+
+/// `FIRST`, then `rows` lines of a dot, then the sentence the box opens on.
+fn padded_past_the_box(rows: usize) -> String {
+    format!("FIRST{}\nfix the failing test", "\n.".repeat(rows))
+}
+
+/// LINK-4: the box opens on the end of a prompt taller than it is, so Enter there sends nothing
+/// and shows the rows that were not drawn. Sent at once, the first line would be a request the
+/// person never saw.
+#[test]
+fn enter_does_not_send_a_link_prompt_whose_first_rows_were_never_drawn() {
+    let mut session = Session::new("none");
+    let text = padded_past_the_box(12);
+    session.prefill_from_link(&text);
+
+    let screen = drawn(&mut session, 100, 24);
+    assert!(!screen.contains("FIRST"), "the first row fits: {screen}");
+    assert!(screen.contains("not all shown"), "{screen}");
+    assert_eq!(
+        handle_key(&mut session, key(KeyCode::Enter)),
+        Action::Redraw
+    );
+    assert_eq!(session.input(), text);
+
+    let screen = drawn(&mut session, 100, 24);
+    assert!(screen.contains("FIRST"), "{screen}");
+    assert!(!screen.contains("not all shown"), "{screen}");
+    assert_eq!(
+        handle_key(&mut session, key(KeyCode::Enter)),
+        Action::Submit(text)
+    );
+}
+
+/// LINK-4: seeing both ends is not seeing the middle. Every page between is drawn before the send.
+#[test]
+fn every_row_of_a_tall_link_prompt_is_drawn_before_it_can_be_sent() {
+    let mut session = Session::new("none");
+    let lines: Vec<String> = (0..35).map(|n| format!("row{n:02}")).collect();
+    let text = lines.join("\n");
+    session.prefill_from_link(&text);
+
+    let mut seen = drawn(&mut session, 100, 24);
+    let mut presses = 0;
+    while handle_key(&mut session, key(KeyCode::Enter)) == Action::Redraw {
+        presses += 1;
+        assert!(presses < 10, "Enter never sent");
+        seen.push_str(&drawn(&mut session, 100, 24));
+    }
+    for line in &lines {
+        assert!(seen.contains(line.as_str()), "{line} was sent unseen");
+    }
+}
+
+/// LINK-4: rows are what the box leaves out, so one long line with no newline in it is held the
+/// same way, and paging reaches every part of it at any box height.
+#[test]
+fn every_row_of_a_wrapped_link_prompt_is_drawn_before_it_can_be_sent() {
+    for height in [24, 10, 8, 6] {
+        let mut session = Session::new("none");
+        let words: Vec<String> = (0..300).map(|n| format!("w{n:03}")).collect();
+        session.prefill_from_link(&words.join(" "));
+
+        let mut seen = drawn(&mut session, 60, height);
+        let mut presses = 0;
+        while handle_key(&mut session, key(KeyCode::Enter)) == Action::Redraw {
+            presses += 1;
+            assert!(presses < 200, "Enter never sent at height {height}");
+            seen.push_str(&drawn(&mut session, 60, height));
+        }
+        for word in &words {
+            assert!(
+                seen.contains(word.as_str()),
+                "{word} was sent unseen at {height}"
+            );
+        }
+    }
+}
+
+/// LINK-4: a press before any frame has drawn the box sends nothing.
+#[test]
+fn a_link_prompt_no_frame_has_drawn_is_not_sent() {
+    let mut session = Session::new("none");
+    session.prefill_from_link("fix the failing test");
+    assert_eq!(
+        handle_key(&mut session, key(KeyCode::Enter)),
+        Action::Redraw
+    );
+    assert_eq!(session.input(), "fix the failing test");
+}
+
+/// LINK-4: a turn running, which queues on Enter, is refused the same way.
+#[expect(clippy::expect_used, reason = "a setup step that fails fails the test")]
+#[test]
+fn a_running_turn_does_not_queue_a_link_prompt_that_was_not_all_drawn() {
+    let mut session = Session::new("none");
+    session.type_char('x');
+    session.submit().expect("a turn starts");
+    let text = padded_past_the_box(12);
+    session.prefill_from_link(&text);
+    drawn(&mut session, 100, 24);
+
+    let enter = key(KeyCode::Enter);
+    assert_eq!(
+        handle_key_while_working(&mut session, enter),
+        Action::Redraw
+    );
+    assert!(session.queued.is_empty(), "it was queued unseen");
+    assert_eq!(session.input(), text);
+
+    drawn(&mut session, 100, 24);
+    handle_key_while_working(&mut session, enter);
+    assert_eq!(session.queued.len(), 1);
+}
+
+/// LINK-4: a line put aside and brought back is still the link's, and still not all drawn.
+#[test]
+fn a_link_prompt_put_aside_and_brought_back_is_still_held() {
+    let mut session = Session::new("none");
+    let text = padded_past_the_box(12);
+    session.prefill_from_link(&text);
+    drawn(&mut session, 100, 24);
+
+    assert!(session.stash());
+    // The loop draws the emptied box before the next key.
+    drawn(&mut session, 100, 24);
+    session.drop_a_wiped_handoff();
+    assert_eq!(session.link_prompt(), None);
+    assert!(session.stash());
+    drawn(&mut session, 100, 24);
+
+    assert_eq!(
+        handle_key(&mut session, key(KeyCode::Enter)),
+        Action::Redraw
+    );
+    assert_eq!(session.input(), text);
+}
+
+/// LINK-4: taking a queued line back writes it above what the box holds, which is still the link's.
+#[test]
+fn a_link_prompt_under_a_line_taken_back_is_still_held() {
+    let mut session = Session::new("none");
+    let text = padded_past_the_box(12);
+    session.prefill_from_link(&text);
+    drawn(&mut session, 100, 24);
+    session.set_input(format!("queued\n{text}"));
+    assert_eq!(session.link_prompt(), Some(text.chars().count()));
+    assert_eq!(
+        handle_key(&mut session, key(KeyCode::Enter)),
+        Action::Redraw
+    );
+}
+
+/// LINK-4: yank and undo put a wiped line back without replacing the box, and it is still the link's.
+#[test]
+fn a_link_prompt_wiped_and_put_back_is_still_held() {
+    let mut session = Session::new("none");
+    let text = padded_past_the_box(12);
+    session.prefill_from_link(&text);
+    drawn(&mut session, 100, 24);
+    session.set_input(String::new());
+    drawn(&mut session, 100, 24);
+    assert_eq!(session.link_prompt(), None);
+    for c in text.chars() {
+        match c {
+            '\n' => session.type_newline(),
+            c => session.type_char(c),
+        }
+    }
+    assert_eq!(session.link_prompt(), Some(text.chars().count()));
+    drawn(&mut session, 100, 24);
+    session.type_char('!');
+    assert_eq!(
+        handle_key(&mut session, key(KeyCode::Enter)),
+        Action::Redraw
+    );
+}
+
+/// LINK-4: words all of which were drawn are still the link's after being put aside.
+#[test]
+fn a_drawn_link_prompt_put_aside_and_brought_back_is_still_named() {
+    let mut session = Session::new("none");
+    session.prefill_from_link("fix the failing test");
+    drawn(&mut session, 100, 24);
+    assert!(session.stash());
+    drawn(&mut session, 100, 24);
+    session.drop_a_wiped_handoff();
+    assert!(session.stash());
+    assert_eq!(session.link_prompt(), Some(20));
+}
+
+/// LINK-4: a link's words backspaced away are gone, and typing one of their letters again does not
+/// bring the banner back.
+#[test]
+fn typing_after_a_link_prompt_is_backspaced_away_is_not_the_link() {
+    let mut session = Session::new("none");
+    session.prefill_from_link("fix");
+    for _ in 0..3 {
+        drawn(&mut session, 100, 24);
+        handle_key(&mut session, key(KeyCode::Backspace));
+    }
+    drawn(&mut session, 100, 24);
+    assert_eq!(session.input(), "");
+    handle_key(&mut session, key(KeyCode::Char('f')));
+    drawn(&mut session, 100, 24);
+    assert_eq!(session.link_prompt(), None);
+}
+/// LINK-4: a row is measured as it is drawn. Counted a character at a time, each of these hearts is
+/// one column where the terminal gives it two, and the words after them are cut off the side of a
+/// row that then counts as shown.
+#[test]
+fn a_link_prompt_cannot_push_words_off_the_side_of_the_box() {
+    let mut session = Session::new("none");
+    session.prefill_from_link(&format!("{}LAST", "\u{2764}\u{fe0f}".repeat(80)));
+    let screen = drawn(&mut session, 100, 24);
+    assert!(screen.contains("LAST"), "{screen}");
+}
+
+/// LINK-4: the enhance key hands the line to a model and its rewrite takes the banner down, so it
+/// is held back as Enter is.
+#[test]
+fn the_enhance_key_does_not_take_a_link_prompt_that_was_not_all_drawn() {
+    let mut session = Session::new("none");
+    let text = padded_past_the_box(12);
+    session.prefill_from_link(&text);
+    drawn(&mut session, 100, 24);
+    let enhance = KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL);
+    assert_eq!(handle_key(&mut session, enhance), Action::Redraw);
+    drawn(&mut session, 100, 24);
+    assert!(matches!(
+        handle_key(&mut session, enhance),
+        Action::Enhance(..)
+    ));
+}
+
+/// LINK-4: a row under the picker or a menu was not in front of anybody.
+#[test]
+fn link_rows_drawn_under_something_else_are_not_shown() {
+    let mut session = Session::new("none");
+    session
+        .transcript
+        .push(crate::state::Entry::assistant("The reply.", Vec::new()));
+    session.prefill_from_link("fix the failing test");
+    // A menu is only offered over what has items for it, so find the reply on a first screen,
+    // drawn before the link's words were in front of anybody.
+    let mut terminal =
+        ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 24)).expect("terminal");
+    let mut laid = crate::state::Laid::default();
+    terminal
+        .draw(|frame| laid = crate::render::draw(frame, &session))
+        .expect("draw succeeds");
+    laid.box_shown = None;
+    session.note_layout(laid);
+    let opened = (0..24).any(|row| session.open_the_menu(row, 4));
+    assert!(opened, "no menu to cover with");
+    drawn(&mut session, 100, 24);
+    session.close_the_menu();
+    assert_eq!(
+        handle_key(&mut session, key(KeyCode::Enter)),
+        Action::Redraw
+    );
+
+    let mut session = Session::new("none");
+    session.prefill_from_link("fix the failing test");
+    session.open_picking(crate::picking::Picking::Effort(
+        crate::effort_prompt::Picker::new(None),
+    ));
+    drawn(&mut session, 100, 24);
+    handle_key(&mut session, key(KeyCode::Esc));
+    assert!(session.picking().is_none(), "the picker stayed open");
+    assert_eq!(
+        handle_key(&mut session, key(KeyCode::Enter)),
+        Action::Redraw
+    );
+}
+
+/// LINK-4: a frame with no row or no column for the box's text has shown none of it.
+#[test]
+fn a_link_prompt_in_a_box_with_no_room_for_text_is_not_sent() {
+    for (width, height) in [(100, 3), (5, 24)] {
+        let mut session = Session::new("none");
+        session.prefill_from_link("y");
+        drawn(&mut session, width, height);
+        assert_eq!(
+            handle_key(&mut session, key(KeyCode::Enter)),
+            Action::Redraw,
+            "sent from a {width} by {height} frame"
+        );
+    }
+}
+
+/// LINK-4: a run of blank lines is cut to one and the lines taken out are counted.
+#[test]
+fn runs_of_blank_lines_in_a_link_prompt_are_cut_and_counted() {
+    let mut session = Session::new("none");
+    session.prefill_from_link("FIRST\n\n \n\t\n\n\n\n\n\n\n\n\n\nfix the failing test\n\nthanks");
+    assert_eq!(session.input(), "FIRST\n\nfix the failing test\n\nthanks");
+    let said = t!(deep_link_blank_lines_removed, count = 11);
+    assert!(
+        session.transcript.iter().any(|entry| entry.text == said),
+        "the count was not said"
     );
 }
 
