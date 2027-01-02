@@ -10850,6 +10850,36 @@ mod tests {
         }
     }
 
+    /// DELEGATE-26, through the collection of a delegate whose thread ended without handing
+    /// anything back. The planner is told that the driver lost the thread and has no record of
+    /// it, so it does not read the missing counts as a delegate that did nothing. The ending is
+    /// told neither as a stop nor as a failure of the service.
+    ///
+    /// Rejects: a collection that gives the account an ending other than the one the join
+    /// recorded, which tells a lost thread only as that the delegate did not finish, and a lost
+    /// thread told as a stop to the planner or in the person's note.
+    #[test]
+    fn a_collected_delegate_whose_thread_was_lost_is_told_to_the_planner_as_lost() {
+        let (told, note) = collected_with(Came::Lost, BUILT);
+        assert!(
+            told.contains(
+                " The delegate d1 did not finish. The driver lost its thread and has no record \
+                 of how it ended or what it did."
+            ),
+            "a delegate whose thread was lost was not told as lost: {told}"
+        );
+        for other in ["stopped", "It ended because"] {
+            assert!(
+                !told.contains(other),
+                "a lost thread was told as another ending ({other}): {told}"
+            );
+        }
+        assert!(
+            !note.contains("stopped"),
+            "the person's note says a lost delegate was stopped: {note}"
+        );
+    }
+
     /// DELEGATE-29 where the report is quarantined. The sentence about a spent token budget is
     /// the driver's own and sits beside the report, so the planner reads the same words whether it
     /// is shown the text or handed a reference to it. An untrusted report is given here directly,
