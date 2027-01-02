@@ -6496,9 +6496,8 @@ struct StageRecord<'a> {
 impl StageRecord<'_> {
     /// Record the stage at `path` until it is gone.
     fn hold(&self, path: &Path) -> std::io::Result<StageHold> {
-        let key = self.workspace.trust_key(&path.display().to_string());
         Ok(StageHold {
-            line: crate::memory::record_stage(self.home, &key_of(self.workspace.root()), &key)?,
+            line: crate::memory::record_stage(self.home, &key_of(self.workspace.root()), path)?,
             path: path.to_path_buf(),
         })
     }
@@ -9701,8 +9700,100 @@ mod tests {
             std::fs::read_dir(self.home.join("staged"))
                 .into_iter()
                 .flatten()
-                .map(|of| std::fs::read_dir(of.unwrap().path()).unwrap().count())
-                .sum()
+                .map(|record| {
+                    assert!(record.unwrap().file_type().unwrap().is_file());
+                })
+                .count()
+        }
+
+        /// Write body through [`Workspace::write_endorsed`] to page.txt, untrusted.
+        fn write_endorsed(&self) -> Result<(), WorkspaceError> {
+            let mut sink = bravebot_core::RecordingSink::new();
+            let mut policy = self.policy(&mut sink);
+            policy.issue_grant("file_write", "path", "page.txt".to_string());
+            self.workspace
+                .write_endorsed(
+                    &mut policy,
+                    &Labelled::new("page.txt".to_string(), Label::untrusted_public()),
+                    &Labelled::new("another body\n".to_string(), Label::untrusted_public()),
+                )
+                .map(drop)
+        }
+    }
+
+    /// Stop the next staged write before its rename, as a crash does.
+    fn crash_before_rename() {
+        PERSISTENCE.with(|state| {
+            *state.borrow_mut() = Persistence {
+                reached: Vec::new(),
+                stop: Some(("rename", Stop::Crash)),
+            };
+        });
+    }
+
+    /// WRITE-10: a whole-body write records its stage too, not only a streamed one.
+    #[test]
+    fn a_stage_a_crashed_whole_write_left_is_recorded() {
+        let staging = Staging::new();
+        crash_before_rename();
+
+        staging.write_endorsed().unwrap_err();
+
+        assert_eq!(staging.stages().len(), 1);
+        assert_eq!(staging.records(), 1);
+    }
+
+    /// INCOG-8: an incognito session records a stage as any session does. Engaging lasts for the
+    /// life of a process, so the test runs itself again and engages there.
+    #[test]
+    fn a_stage_is_recorded_in_an_incognito_session() {
+        const CHILD: &str = "BRAVEBOT_TEST_STAGE_INCOGNITO";
+        if std::env::var_os(CHILD).is_none() {
+            let name = "workspace::tests::a_stage_is_recorded_in_an_incognito_session";
+            let ran = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", name])
+                .env(CHILD, "1")
+                .output()
+                .unwrap();
+            let said = String::from_utf8_lossy(&ran.stdout);
+            assert!(ran.status.success() && said.contains("1 passed"), "{said}");
+            return;
+        }
+        bravebot_core::incognito::engage();
+        let staging = Staging::new();
+        crash_before_rename();
+
+        staging.write_endorsed().unwrap_err();
+
+        assert_eq!(staging.records(), 1);
+        assert_eq!(
+            staging.later_session().integrity_beneath(""),
+            Some(bravebot_core::label::Integrity::Untrusted)
+        );
+    }
+
+    /// WRITE-10: a record that was never filled, or was cut short, distrusts nothing. Read as a
+    /// name, an empty one is the working directory itself.
+    #[test]
+    fn an_empty_or_cut_stage_record_distrusts_nothing() {
+        let staging = Staging::new();
+        crash_before_rename();
+        staging.write_endorsed().unwrap_err();
+        let record = std::fs::read_dir(staging.home.join("staged"))
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        let whole = std::fs::read(&record).unwrap();
+
+        for cut in [&b""[..], b"\"\"", &whole[..whole.len() / 2]] {
+            std::fs::write(&record, cut).unwrap();
+            assert_eq!(
+                staging.later_session().integrity_beneath(""),
+                Some(bravebot_core::label::Integrity::Trusted),
+                "{cut:?}"
+            );
         }
     }
 

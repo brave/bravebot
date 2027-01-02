@@ -550,6 +550,12 @@ above says. A copy or a rename a program makes of it under another name is not f
 `verified-by: bravebot_agent::workspace::a_stage_being_written_is_not_read_as_its_directory_is`
 `verified-by: bravebot_agent::workspace::a_stage_a_crash_left_is_out_of_walks_and_distrusted_by_a_later_session`
 `verified-by: bravebot_agent::workspace::a_stage_record_lasts_only_as_long_as_the_stage`
+`verified-by: bravebot_agent::workspace::a_stage_a_crashed_whole_write_left_is_recorded`
+`verified-by: bravebot_agent::workspace::an_empty_or_cut_stage_record_distrusts_nothing`
+`verified-by: bravebot_agent::memory::a_stage_record_keeps_a_path_that_is_not_utf8`
+`verified-by: bravebot_agent::turn::a_stage_an_earlier_session_left_is_distrusted_in_a_turn`
+`verified-by: bravebot_agent::manifest::a_stage_an_earlier_session_left_is_distrusted_in_a_plan`
+`verified-by: bravebot_core::policy::a_stage_asked_about_as_a_subtree_is_not_trusted`
 
 Byte capture and label lookup share a boundary with effect entry and successful publication.
 No reader can capture replacement bytes under an earlier grant. This covers context files,

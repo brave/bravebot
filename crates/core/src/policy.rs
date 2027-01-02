@@ -27588,6 +27588,20 @@ five
         }
     }
 
+    /// TRUST-4: a question about a subtree that is a staged write's file is answered untrusted,
+    /// whatever the rule of the directory around it says.
+    #[test]
+    fn a_stage_asked_about_as_a_subtree_is_not_trusted() {
+        let mut trust = TrustStore::new("/work");
+        trust.trust(".");
+        let mut sink = RecordingSink::new();
+        let policy = policy_trusting(&mut sink, &[]).with_trust(trust);
+
+        assert!(policy.trusts_beneath("sub"));
+        assert!(!policy.trusts_beneath("sub/.bravebot-stage-1"));
+        assert!(!policy.trusts_beneath(".BRAVEBOT-STAGE-1"));
+    }
+
     #[test]
     fn an_undecided_scratch_path_does_not_inherit_workspace_trust() {
         let mut trust = TrustStore::new("/work");

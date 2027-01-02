@@ -27,6 +27,7 @@
 
 pub mod records;
 
+use crate::granted::WrittenPath;
 use crate::workspace::Workspace;
 use bravebot_core::event::Sink;
 use bravebot_core::policy::Policy;
@@ -364,27 +365,38 @@ pub(crate) fn distrust_recorded<S: Sink>(
 /// on disk, or were when a process stopped (WRITE-10).
 const STAGED: &str = "staged";
 
-fn stages(home: &Path, directory: &str) -> PathBuf {
-    home.join(STAGED)
-        .join(crate::home::key_for(Path::new(directory)))
+/// Record the stage at `path`, for the working directory whose key is `directory`, and answer the
+/// file that says so.
+///
+/// One file for each stage, so no two writers rewrite a line of each other's, named for the
+/// working directory and the stage, so no directory named for a project is left behind (INCOG-3).
+/// Written in an incognito session too, as [`Record::keep`] is.
+pub(crate) fn record_stage(home: &Path, directory: &str, path: &Path) -> std::io::Result<PathBuf> {
+    let parent = home.join(STAGED);
+    crate::home::create_directory(&parent)?;
+    let mut name = std::ffi::OsString::from(crate::home::key_for(Path::new(directory)));
+    name.push(
+        path.file_name()
+            .ok_or_else(|| std::io::Error::other("the stage has no name"))?,
+    );
+    let line = parent.join(name);
+    let text = serde_json::to_vec(&WrittenPath::of(path))?;
+    let mut file = crate::home::append_to_file(&line)?;
+    let written = file.write_all(&text).and_then(|()| file.sync_all());
+    if let Err(error) = written {
+        std::fs::remove_file(&line).ok();
+        return Err(error);
+    }
+    Ok(line)
 }
 
-/// Record the stage at the map key `path`, for the working directory whose key is `directory`,
-/// and answer the file that says so.
-///
-/// One file for each stage, so no two writers rewrite a line of each other's. Written in an
-/// incognito session too, as [`Record::keep`] is.
-pub(crate) fn record_stage(home: &Path, directory: &str, path: &str) -> std::io::Result<PathBuf> {
-    let parent = stages(home, directory);
-    crate::home::create_directory(&parent)?;
-    let name = Path::new(path)
-        .file_name()
-        .ok_or_else(|| std::io::Error::other("the stage has no name"))?;
-    let line = parent.join(name);
-    let mut file = crate::home::append_to_file(&line)?;
-    file.write_all(path.as_bytes())?;
-    file.sync_all()?;
-    Ok(line)
+/// The stage a record names, or `None` for a record that is empty, cut short or names something
+/// else. An empty name applied would distrust the whole working directory.
+fn recorded_stage(record: &[u8]) -> Option<PathBuf> {
+    serde_json::from_slice::<WrittenPath>(record)
+        .ok()?
+        .to_path()
+        .filter(|path| bravebot_core::trust::is_stage(path))
 }
 
 /// The recorded stages of this working directory that are still on disk.
@@ -395,19 +407,27 @@ pub(crate) fn left_stages(workspace: &Workspace, home: Option<&Path>) -> Vec<Str
     let Some(home) = home else {
         return Vec::new();
     };
-    let directory = stages(home, &crate::workspace::key_of(workspace.root()));
-    let Ok(entries) = std::fs::read_dir(directory) else {
+    let key = crate::home::key_for(Path::new(&crate::workspace::key_of(workspace.root())));
+    let Ok(entries) = std::fs::read_dir(home.join(STAGED)) else {
         return Vec::new();
     };
     entries
-        .filter_map(|entry| std::fs::read_to_string(entry.ok()?.path()).ok())
+        .filter_map(|entry| {
+            let entry = entry.ok()?;
+            let name = entry.file_name();
+            let stage = name.to_str()?.strip_prefix(&key)?;
+            if !bravebot_core::trust::is_stage(stage) {
+                return None;
+            }
+            recorded_stage(&std::fs::read(entry.path()).ok()?)
+        })
         .filter(|path| {
-            let named = crate::workspace::on_disk(path).unwrap_or_else(|| path.clone());
             !matches!(
-                std::fs::symlink_metadata(workspace.root().join(named)),
+                std::fs::symlink_metadata(path),
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound
             )
         })
+        .map(|path| workspace.trust_key(&path.display().to_string()))
         .collect()
 }
 
@@ -837,6 +857,24 @@ impl Record {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// WRITE-10: the record holds the stage's path as the bytes it has. A rendering of a name that
+    /// is not UTF-8 names another file, which a later session would find missing and skip.
+    #[cfg(unix)]
+    #[test]
+    fn a_stage_record_keeps_a_path_that_is_not_utf8() {
+        use std::os::unix::ffi::OsStringExt;
+        let home = crate::testutil::scratch_dir("bravebot-stage-record-bytes");
+        let path = PathBuf::from(std::ffi::OsString::from_vec(
+            b"/work/\xff/.bravebot-stage-1".to_vec(),
+        ));
+
+        let line = record_stage(&home, "/work", &path).expect("record");
+
+        let record = std::fs::read(line).expect("the record");
+        assert_eq!(recorded_stage(&record), Some(path));
+        std::fs::remove_dir_all(home).expect("remove scratch");
+    }
 
     /// One answer for every directory, as a map made with a bool has.
     fn fixed(folds: bool) -> CaseSource {

@@ -10,7 +10,7 @@ description: Start an incognito session with --incognito, omit saved history, re
 bravebot --incognito
 ```
 
-An incognito session runs like any other and adds nothing to `~/.bravebot`, apart from the three files
+An incognito session runs like any other and adds nothing to `~/.bravebot`, apart from the four files
 [below](#what-it-does-not-cover). No prompt reaches the history, no session record and no title are
 written, no audit trail is kept, and a model, theme or effort level chosen inside it applies for
 that session without being recorded. The sessions directory is not created either, since an empty
@@ -49,7 +49,7 @@ bare invocation alike. It cannot be turned off once the session has started.
 
 ## What it does not cover
 
-Ten things still reach the filesystem:
+Eleven things still reach the filesystem:
 
 - **Your project.** `write_file` and `edit_file` go on editing it. Those edits are the work rather
   than a trace of it.
@@ -98,6 +98,9 @@ Ten things still reach the filesystem:
   the path is recorded under `~/.bravebot/untrusted`, so that your next session does not read it as
   trusted. The record names the file and nothing else, though that does say you worked in the
   project.
+- **A file being written.** While bravebot writes something nobody vouched for into a file, the path
+  of the temporary copy is recorded under `~/.bravebot/staged`, and the record goes once the copy
+  does. One left by a crash stays, so that your next session does not read the copy as trusted.
 
 `bravebot auth login brave` is refused rather than quietly skipped, before the key is asked for, and
 `bravebot auth logout brave` still works, because removing a stored secret leaves less behind rather

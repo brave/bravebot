@@ -30,10 +30,11 @@ ordinarily kept there is [sessions.md](sessions.md): the record of a session and
 person typed. This is the mode that declines to keep it. The audit trail's contents are
 [trace.md](trace.md); this governs only whether it is written down.
 
-Three files in that directory are still written, and [INCOG-8](#INCOG-8) states them: the ChatGPT
-sign-in and the xAI sign-in, which a session rewrites when it replaces an access token, and the record
+Four files in that directory are still written, and [INCOG-8](#INCOG-8) states them: the ChatGPT
+sign-in and the xAI sign-in, which a session rewrites when it replaces an access token, the record
 [MEMORY-5](definition-memory.md#MEMORY-5) keeps of a definition's memory the session left
-untrusted.
+untrusted, and the record [TRUST-4](trust-map.md#TRUST-4) keeps of a staged write while its file is
+on disk.
 
 Neither does it write the diagnostic log ([diagnostic-log.md](diagnostic-log.md)): there is no
 directory to write one into.
@@ -120,7 +121,7 @@ hold gate names and paths, which is a record of a session having happened and wh
 
 An incognito session reads the settings, the recorded model and theme, the standing instructions,
 the skills, the stored premium key and the stored ChatGPT and xAI sign-ins, exactly as an ordinary one
-does. What is refused is writing, apart from the three files [INCOG-8](#INCOG-8) names, and one read, named below. A new incognito session reads `quarantine.enabled` from the home settings file as any new session does ([QUARANTINE-2](quarantine-off.md#QUARANTINE-2)), and stores nothing, since it writes no record. The record of
+does. What is refused is writing, apart from the four files [INCOG-8](#INCOG-8) names, and one read, named below. A new incognito session reads `quarantine.enabled` from the home settings file as any new session does ([QUARANTINE-2](quarantine-off.md#QUARANTINE-2)), and stores nothing, since it writes no record. The record of
 command lines somebody asked to be remembered past a session, which [tools/run.md](tools/run.md)
 governs, is read here on the same terms: a line already in it stops the asking as it does anywhere,
 and the key that would add one is not offered. The files in that record a write may create a
@@ -330,6 +331,7 @@ own tool.
 `verified-by: bravebot_agent::incognito::a_private_session_goes_on_creating_and_editing_files_in_the_project`
 `verified-by: bravebot_agent::incognito::a_memory_left_untrusted_is_still_recorded`
 `verified-by: bravebot_agent::workspace::a_stage_record_lasts_only_as_long_as_the_stage`
+`verified-by: bravebot_agent::workspace::a_stage_is_recorded_in_an_incognito_session`
 `verified-by: bravebot_agent::servers::a_started_server_in_a_session_that_keeps_nothing_has_a_home_that_goes_with_it`
 `verified-by: bravebot_cli::chatgpt_account::an_incognito_session_writes_the_renewal_of_its_sign_in`
 `verified-by: bravebot_cli::chatgpt_account::an_incognito_session_removes_a_sign_in_whose_refresh_is_refused_as_ended`

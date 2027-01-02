@@ -118780,6 +118780,48 @@ fn an_addressed_run_is_told_where_its_memory_is_and_not_what_it_holds() {
     );
 }
 
+/// TRUST-4 for a turn: a stage a crash left, as its record names it, has a rule in the turn's map,
+/// so a question about the whole directory finds it.
+#[test]
+fn a_stage_an_earlier_session_left_is_distrusted_in_a_turn() {
+    let scratch = Scratch::new("left-stage");
+    let home = Scratch::new("left-stage-home");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let stage = workspace.root().join(".bravebot-stage-1");
+    std::fs::write(&stage, "from a page").unwrap();
+    let key = bravebot_agent::home::key_for(std::path::Path::new(
+        &bravebot_agent::workspace::key_of(workspace.root()),
+    ));
+    std::fs::create_dir_all(home.path.join("staged")).unwrap();
+    std::fs::write(
+        home.path
+            .join("staged")
+            .join(format!("{key}.bravebot-stage-1")),
+        serde_json::to_string(&stage).unwrap(),
+    )
+    .unwrap();
+    let (endpoint, _received) = serve_sequence(vec![reply_with("done")]);
+
+    let outcome = turns::run_cancellable(
+        &config_for(&endpoint),
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new("say done").with_home(Some(home.path.clone())),
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut bravebot_agent::report::RecordingReporter::default(),
+        &mut RecordingSink::new(),
+        trusting_all_of(&workspace),
+        &bravebot_core::cancel::Cancel::new(),
+    )
+    .expect("turn runs");
+
+    assert_eq!(
+        outcome.trust.integrity_beneath(""),
+        Some(bravebot_core::label::Integrity::Untrusted),
+        "a turn's map has no rule for a stage an earlier session left"
+    );
+}
+
 /// MEMORY-5 across four sessions. Model output written into a memory leaves it untrusted, which a
 /// fresh session's map does not know, so the next session is told it is withheld and its map holds
 /// the path untrusted. A later write of trusted bytes takes it out of the record, and the session
