@@ -1376,7 +1376,7 @@ pub fn is_stage(path: impl AsRef<std::path::Path>) -> bool {
 ))]
 fn names_a_stage(name: &[u8]) -> bool {
     // Each byte written out, since Verus does not read what a byte string holds.
-    #[allow(
+    #[expect(
         clippy::byte_char_slices,
         reason = "Verus reads an array and not a byte string"
     )]

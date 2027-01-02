@@ -32,7 +32,7 @@ guards:
       - crates/agent/src/tools/tests/untrusted_refusals.rs: 2
       - crates/agent/src/tools/tests/delegate_offers.rs: 2
       - crates/agent/src/turn.rs: 7
-      - crates/agent/src/workspace.rs: 58
+      - crates/agent/src/workspace.rs: 60
       - crates/agent/src/workspace/durability_tests.rs: 2
       - crates/voice/src/session.rs: 1
       - crates/agent/tests/incognito.rs: 1
