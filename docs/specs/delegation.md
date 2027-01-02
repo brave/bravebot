@@ -4322,6 +4322,8 @@ check passes is therefore not built. Nothing reads the record back.
 `verified-by: bravebot_agent::delegate_checks::a_check_that_exits_zero_is_recorded_as_passed`
 `verified-by: bravebot_agent::delegate_checks::what_a_check_prints_changes_no_verdict_and_reaches_no_model`
 `verified-by: bravebot_agent::delegate_checks::the_record_names_the_model_the_delegate_ran_on`
+`verified-by: bravebot_agent::delegate_checks::the_record_names_the_definition_and_holds_nothing_of_the_run`
+`verified-by: bravebot_agent::delegate_checks::one_outcome_is_one_line_of_four_driver_values`
 `verified-by: bravebot_agent::delegate_checks::a_check_the_person_refuses_records_nothing`
 `verified-by: bravebot_agent::delegate_checks::a_record_that_cannot_be_written_is_told_and_keeps_the_report`
 `verified-by: bravebot_agent::delegate_checks::a_check_that_does_not_run_to_its_end_records_nothing`
@@ -4336,6 +4338,7 @@ check passes is therefore not built. Nothing reads the record back.
 `verified-by: bravebot_agent::delegate_checks::a_note_typed_at_the_check_reaches_the_planner`
 `verified-by: bravebot_agent::delegate_checks::a_check_a_rule_allows_runs_with_no_prompt`
 `verified-by: bravebot_agent::delegate_checks::a_cancelled_turn_checks_nothing`
+`verified-by: bravebot_agent::delegate_checks::a_turn_cancelled_after_the_delegates_last_reply_checks_nothing`
 `verified-by: bravebot_agent::delegate_checks::a_pass_from_a_substituted_model_is_not_recorded`
 `verified-by: bravebot_agent::delegate_checks::a_substitute_for_an_inherited_model_is_not_recorded`
 `verified-by: bravebot_agent::delegate_checks::a_delegate_a_skill_moved_to_another_model_is_not_recorded`

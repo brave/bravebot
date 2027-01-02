@@ -83,6 +83,28 @@ mod tests {
         directory
     }
 
+    /// DELEGATE-81: one outcome is one line holding the version, the definition's name, the model
+    /// and `pass`, and nothing else.
+    ///
+    /// Rejects: a line with a further field, such as the task, the report or what the check
+    /// printed; the definition and the model written under each other's key; and an outcome
+    /// written as more than one line.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn one_outcome_is_one_line_of_four_driver_values() {
+        let home = fresh("checks-line");
+        let root = Path::new("/work/project");
+        record(&home, root, "fixer", "small", true).unwrap();
+        let written = std::fs::read_to_string(path(&home, root)).unwrap();
+        let line = written.strip_suffix('\n').expect("the line ends");
+        assert!(!line.contains('\n'), "{written}");
+        let line: serde_json::Value = serde_json::from_str(line).unwrap();
+        assert_eq!(
+            line,
+            serde_json::json!({"v": 1, "definition": "fixer", "model": "small", "pass": true})
+        );
+    }
+
     /// DELEGATE-81: two working directories have two files, including two whose readable names
     /// are the same.
     ///

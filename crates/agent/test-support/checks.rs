@@ -161,6 +161,9 @@ pub struct Fixture {
     pub run: RunDecision,
     /// The turn's own stop, which a test may press while the delegate is being answered.
     pub cancel: Cancel,
+    /// Press the turn's stop when a reply to a delegate has been taken as its reply, which is
+    /// after the request ended and before the delegate's turn ends.
+    pub cancel_after_a_delegate_reply: bool,
 }
 
 /// What one turn left behind.
@@ -226,6 +229,8 @@ struct Watching {
     kept: bravebot_agent::report::RecordingReporter,
     stop_each_delegate: bool,
     planner_stops_each_delegate: bool,
+    /// The turn's stop, where it is pressed after a delegate's reply.
+    cancel_after_a_delegate_reply: Option<Cancel>,
 }
 
 impl bravebot_agent::report::Reporter for Watching {
@@ -237,6 +242,18 @@ impl bravebot_agent::report::Reporter for Watching {
 
     fn printed(&mut self, output: bravebot_agent::report::Printed) {
         self.kept.printed(output);
+    }
+
+    /// Reported once a reply is taken, so a delegate's request named here has been answered and
+    /// its turn has not ended.
+    fn request_spent(
+        &mut self,
+        request: bravebot_agent::report::Request,
+        _spent: bravebot_agent::outcome::Spent,
+    ) {
+        if let (Some(cancel), Some(_)) = (&self.cancel_after_a_delegate_reply, request.from) {
+            cancel.cancel();
+        }
     }
 
     fn delegate_started(&mut self, delegation: bravebot_agent::report::Delegation) {
@@ -276,6 +293,7 @@ impl Fixture {
             spawn: serde_json::json!({"kind": "fixer", "task": TASK}),
             run: RunDecision::approve(),
             cancel: Cancel::new(),
+            cancel_after_a_delegate_reply: false,
         }
     }
 
@@ -296,6 +314,9 @@ impl Fixture {
             kept: Default::default(),
             stop_each_delegate: self.stop_each_delegate,
             planner_stops_each_delegate: self.planner_stops_each_delegate,
+            cancel_after_a_delegate_reply: self
+                .cancel_after_a_delegate_reply
+                .then(|| self.cancel.clone()),
         };
         let outcome = turn::resume(
             &config,
@@ -336,9 +357,24 @@ impl Fixture {
         }
     }
 
-    /// Every line of the outcome record, whichever repository it is filed under.
+    /// The model and the outcome of every line of the outcome record, whichever repository it is
+    /// filed under.
     #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     pub fn recorded(&self) -> Vec<(String, bool)> {
+        self.recorded_lines()
+            .iter()
+            .map(|line| {
+                (
+                    line["model"].as_str().expect("a model").to_string(),
+                    line["pass"].as_bool().expect("an outcome"),
+                )
+            })
+            .collect()
+    }
+
+    /// Every line of the outcome record as it was written, whichever repository it is filed under.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    pub fn recorded_lines(&self) -> Vec<serde_json::Value> {
         let Ok(files) = std::fs::read_dir(self.home.path.join("delegate-outcomes")) else {
             return Vec::new();
         };
@@ -347,15 +383,8 @@ impl Fixture {
                 std::fs::read_to_string(file.expect("an entry").path())
                     .expect("the record")
                     .lines()
-                    .map(|line| {
-                        let line: serde_json::Value =
-                            serde_json::from_str(line).expect("a line of the record");
-                        (
-                            line["model"].as_str().expect("a model").to_string(),
-                            line["pass"].as_bool().expect("an outcome"),
-                        )
-                    })
-                    .collect::<Vec<_>>()
+                    .map(|line| serde_json::from_str(line).expect("a line of the record"))
+                    .collect::<Vec<serde_json::Value>>()
             })
             .collect()
     }
