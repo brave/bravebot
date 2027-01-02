@@ -116,7 +116,7 @@ guards:
       - crates/agent/src/tools/link.rs: 1
       - crates/agent/src/manifest.rs: 13
       - crates/agent/src/manifest/blocks.rs: 1
-      - crates/agent/src/mcp.rs: 3
+      - crates/agent/src/mcp.rs: 5
       - crates/agent/src/preamble.rs: 1
       - crates/agent/src/server_calls.rs: 2
       - crates/agent/src/skills.rs: 5

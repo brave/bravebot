@@ -9130,6 +9130,68 @@ fn a_class_decides_by_the_tool_and_never_by_the_arguments() {
     assert_eq!(call.also.len(), 1, "the second call was not listed");
 }
 
+/// SERVERS-34 and SERVERS-7. A worker's call outside its class is refused for the class in the
+/// same words whether its arguments are an object, a list, a string, a number or null, so the
+/// refusal tells the worker nothing about what it wrote. The control is the tool inside the class,
+/// where arguments that are not an object are answered with the sentence about them.
+///
+/// The regression it rejects: the shape of the arguments read before the class is asked, which
+/// answers a tool the worker may not call with a sentence about its arguments, or as a tool that
+/// does not exist.
+#[test]
+#[expect(clippy::panic, reason = "a test fails by panicking")]
+fn a_call_outside_a_class_is_refused_alike_whether_or_not_its_arguments_are_an_object() {
+    let fixed = fix_under(
+        "class-argument-shape",
+        &Fixer {
+            class: Some("reading"),
+            reading: r#"{"tools":["weather:get_forecast"]}"#,
+            asking_every_call: false,
+            standing: false,
+        },
+        &[
+            (DOCS_TOOL, r#"{"query":"rain"}"#),
+            (DOCS_TOOL, r#"["rain"]"#),
+            (DOCS_TOOL, r#""rain""#),
+            (DOCS_TOOL, "7"),
+            (DOCS_TOOL, "null"),
+            (FORECAST, r#"["Paris"]"#),
+        ],
+    );
+    let [an_object, others @ .., inside] = fixed.told.as_slice() else {
+        panic!("the worker was told {:?}", fixed.told);
+    };
+    assert!(
+        an_object.contains("capability class reading"),
+        "the call outside the class was not refused: {an_object}"
+    );
+    for other in others {
+        assert_eq!(
+            other, an_object,
+            "arguments that are not an object changed what a refusal says"
+        );
+    }
+    assert!(
+        inside.contains("the arguments to weather:get_forecast must be a JSON object"),
+        "the call inside the class was not answered about its arguments: {inside}"
+    );
+    assert!(
+        fixed.docs.is_empty(),
+        "the docs server heard {:?}",
+        fixed.docs
+    );
+    assert!(
+        fixed.weather.is_empty(),
+        "the weather server heard {:?}",
+        fixed.weather
+    );
+    assert!(
+        fixed.asked.calls.is_empty(),
+        "a call was put to the person: {:?}",
+        fixed.asked.calls
+    );
+}
+
 /// SERVERS-34. A tool a class marks `ask` is put to the person though answer 2 stands for it in the
 /// project. The control is the same class without the mark, where nobody is asked.
 #[test]

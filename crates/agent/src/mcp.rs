@@ -6404,6 +6404,87 @@ done
         assert!(!said.contains("error: calling"), "{said}");
     }
 
+    /// SERVERS-34 and SERVERS-7: a call outside a capability class is refused for the class before
+    /// its arguments are read, so neither the words of the refusal nor the work done before it
+    /// depend on what the arguments hold. The offer here lists the tool, as an offer no class
+    /// filtered does, so the refusal is the one [`call`] makes.
+    ///
+    /// The regression it rejects: the arguments checked for being a JSON object before the class
+    /// is asked, which answers a call the class does not cover with the sentence about its
+    /// arguments. The control is the tool inside the class, where that sentence is the answer.
+    #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
+    fn a_call_outside_a_class_is_refused_for_the_class_before_its_arguments_are_read() {
+        use bravebot_core::delegate::{Definition, Definitions, Kind};
+        let class = bravebot_core::mcp_class::McpClass::read(
+            "reading",
+            &["weather:get_forecast".to_string()],
+            &[],
+        )
+        .expect("the class reads");
+        let mut definitions = Definitions::default();
+        definitions.insert(
+            Definition::from_file("fixer", "fixes", Kind::Worker, None, "", "")
+                .with_mcp_class("reading"),
+        );
+        let mut turn_sink = RecordingSink::new();
+        let mut turn = policy_for(&mut turn_sink, "docs").with_permissions(
+            bravebot_core::permissions::Permissions::new().with_mcp_classes(vec![class]),
+        );
+        turn.install_delegates(definitions);
+        let spec = turn
+            .before_delegate(
+                &Labelled::trusted("fixer".to_string()),
+                &Labelled::trusted("fix it".to_string()),
+                None,
+            )
+            .expect("a delegate");
+        let offer = offer_for_test(&[
+            ("mcp__docs__lookup", "docs", "lookup"),
+            ("mcp__weather__get_forecast", "weather", "get_forecast"),
+        ]);
+        let mut sink = RecordingSink::new();
+        let mut worker = policy_for(&mut sink, "docs").within(&spec);
+        let mut told = |alias: &str, tool: &str, arguments: Value| {
+            let called = call(
+                &mut worker,
+                &offer,
+                &bravebot_net::Egress::new(),
+                &mut can(),
+                &mut crate::report::RecordingReporter::default(),
+                Caller::Turn,
+                alias,
+                tool,
+                &arguments,
+                None,
+                false,
+            );
+            let Called::Problem(said) = called else {
+                panic!("the call to {alias}:{tool} did not end as a problem");
+            };
+            said
+        };
+
+        let an_object = told("docs", "lookup", json!({"query": "rain"}));
+        assert!(
+            an_object.contains("capability class reading"),
+            "the call outside the class was not refused: {an_object}"
+        );
+        for arguments in [json!(["rain"]), json!("rain"), json!(7), Value::Null] {
+            assert_eq!(
+                told("docs", "lookup", arguments.clone()),
+                an_object,
+                "{arguments} changed what a refusal says"
+            );
+        }
+        let inside = told("weather", "get_forecast", json!(["Paris"]));
+        assert_eq!(
+            inside,
+            "error: the arguments to weather:get_forecast must be a JSON object"
+        );
+    }
+
     /// SERVERS-30: a call of an `apply` step to a server whose sign-in is needed ends in the same
     /// sentence a turn's call does, which names `bravebot mcp auth <alias>`, and not in the
     /// catch-all's words.

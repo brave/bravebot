@@ -4035,6 +4035,8 @@ class only removes calls or adds questions, so a definition from a checkout may 
 `verified-by: bravebot_agent::mcp::an_addressed_turn_held_to_a_class_is_not_offered_what_is_outside_it`
 `verified-by: bravebot_agent::mcp::an_addressed_turn_held_to_a_class_is_refused_a_prompt_outside_it`
 `verified-by: bravebot_agent::mcp::a_class_decides_by_the_tool_and_never_by_the_arguments`
+`verified-by: bravebot_agent::mcp::a_call_outside_a_class_is_refused_alike_whether_or_not_its_arguments_are_an_object`
+`verified-by: bravebot_agent::mcp::a_call_outside_a_class_is_refused_for_the_class_before_its_arguments_are_read`
 `verified-by: bravebot_agent::mcp::a_class_asks_about_a_call_an_answer_stands_for`
 `verified-by: bravebot_agent::mcp::answer_two_is_not_offered_or_recorded_for_a_call_a_class_asks_about`
 `verified-by: bravebot_core::policy::a_class_that_asks_is_told_to_the_driver`
