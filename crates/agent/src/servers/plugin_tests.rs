@@ -359,6 +359,95 @@ fn a_plugin_whose_files_changed_starts_no_server_before_or_after_its_question() 
     );
 }
 
+/// PLUGIN-7, PLUGIN-9: a yes given to the question starts nothing where the plugin the server was
+/// read from was updated, or removed and installed again, while the question waited. The replaced
+/// directory matches the replaced record, so hashing the tree alone says yes. With nothing changed
+/// the same yes connects to the server (the control).
+///
+/// Rejects: a last check that reads only the record as it is now, and one that compares only the
+/// tree's digest, which a reinstall of the same files leaves as it was.
+#[test]
+fn a_server_whose_plugin_was_replaced_while_its_question_waited_is_not_started() {
+    for (name, replace) in [
+        ("unchanged", None),
+        ("updated", Some(true)),
+        ("reinstalled", Some(false)),
+    ] {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a loopback port");
+        let url = format!("http://{}/mcp", listener.local_addr().expect("an address"));
+        let servers =
+            format!(r#"{{"servers":{{"weather":{{"transport":"http","url":"{url}"}}}}}}"#);
+        let (sender, connected) = std::sync::mpsc::channel();
+        // Closes each connection as it arrives, so a start that is made fails at once.
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                drop(stream);
+                if sender.send(()).is_err() {
+                    break;
+                }
+            }
+        });
+        let root = root(&format!("plugin-server-replaced-{name}"));
+        let home = install(&root, "home", "demo", &servers);
+        let mut asker = Asked::saying(Answer::Once);
+        if let Some(update) = replace {
+            let (root, home, servers) = (root.clone(), home.clone(), servers.clone());
+            asker.edit = Some(Box::new(move || {
+                if update {
+                    std::fs::write(
+                        root.join("src-demo").join("server.sh"),
+                        "#!/bin/sh\necho two\n",
+                    )
+                    .expect("edit the source");
+                    assert_eq!(
+                        crate::plugins::update_typed("demo", &home, &mut UpdateYes),
+                        Ok(crate::plugins::Updated::Replaced)
+                    );
+                } else {
+                    crate::plugins::remove(&home, "demo").expect("remove");
+                    install(&root, "home", "demo", &servers);
+                }
+                assert_eq!(crate::plugins::tree_matches_record(&home, "demo"), Ok(()));
+            }));
+        }
+
+        let reached = reach(
+            &requested(&root, "demo_weather"),
+            &root.join("project"),
+            &Home {
+                directory: Some(home.clone()),
+                writable: true,
+            },
+            &Managed::default(),
+            Asking::Person,
+            &mut asker,
+            Stream::Null,
+        );
+
+        assert_eq!(asker.shown.len(), 1, "{name}: the question was put");
+        let refused = t!(
+            servers_plugin_updated_before_start,
+            alias = "demo_weather",
+            plugin = "demo"
+        )
+        .to_string();
+        if replace.is_none() {
+            connected
+                .recv_timeout(std::time::Duration::from_secs(30))
+                .expect("control: the server is started");
+            assert!(!reached.notes.contains(&refused), "{:?}", reached.notes);
+        } else {
+            assert!(connected.try_recv().is_err(), "{name}: the server was sent");
+            assert!(
+                reached.notes.contains(&refused),
+                "{name}: {:?}",
+                reached.notes
+            );
+        }
+        assert_eq!(recorded(&home), "", "{name}: no yes is written");
+    }
+}
+
 /// Answers the one question an update puts with a yes and no other.
 struct UpdateYes;
 

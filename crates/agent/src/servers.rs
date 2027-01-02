@@ -621,6 +621,7 @@ pub fn reach<A: Asker + ?Sized>(
     let plans = still_matching_their_plugin(
         plans,
         &from_plugins,
+        &carried,
         answering.directory.as_deref(),
         &mut notes,
     );
@@ -798,12 +799,15 @@ fn keep_approvals_between(
     }
 }
 
-/// The planned servers a plugin carries are kept only while the plugin is enabled and its directory,
-/// hashed again, is the recorded one. The question may have waited, and a file can change meanwhile
-/// (PLUGIN-7). A server that is not the plugin's is kept as it is.
+/// The planned servers a plugin carries are kept only while the plugin's record holds the binding
+/// `carried` read them at, the plugin is enabled and its directory, hashed again, is the recorded
+/// one. The question may have waited, and a file can change or an update be accepted meanwhile
+/// (PLUGIN-7, PLUGIN-9). The directory alone does not show an update, which rewrites the record it
+/// is compared with. A server that is not the plugin's is kept as it is.
 fn still_matching_their_plugin(
     mut plans: Vec<(String, Plan)>,
     from_plugins: &[(String, String)],
+    carried: &PluginServers,
     directory: Option<&Path>,
     notes: &mut Vec<String>,
 ) -> Vec<(String, Plan)> {
@@ -814,10 +818,23 @@ fn still_matching_their_plugin(
         let Some(directory) = directory else {
             return false;
         };
-        match plugin_servers::may_start(directory, plugin) {
+        let Some(read) = carried.servers().iter().find(|read| &read.alias == alias) else {
+            notes.push(stopped_note(Stop::Changed, alias, plugin));
+            return false;
+        };
+        match plugin_servers::may_continue(directory, plugin, read.binding()) {
             Ok(()) => true,
             Err(stop) => {
-                notes.push(stopped_note(stop, alias, plugin));
+                notes.push(match stop {
+                    // `stopped_note` speaks of a server that had started.
+                    Stop::Updated => t!(
+                        servers_plugin_updated_before_start,
+                        alias = shown(alias),
+                        plugin = plugin.as_str()
+                    )
+                    .to_string(),
+                    _ => stopped_note(stop, alias, plugin),
+                });
                 false
             }
         }

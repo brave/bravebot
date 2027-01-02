@@ -2492,6 +2492,10 @@ servers-plugin-updated =
     /mcp disable { $alias } and then /mcp reconnect { $alias } ask about it in this session, and the
     desktop asks at its next turn. If the update removed { $alias }, nothing asks about it again.
     Where there is no /mcp command, start a new session
+servers-plugin-updated-before-start =
+    { $alias } was not started: the plugin { $plugin } was updated or installed again after this
+    server was read. You have not been asked about it as it is now. If the plugin still carries
+    { $alias }, /mcp reconnect { $alias } asks. Where there is no /mcp command, start a new session
 servers-plugin-stopped-updated =
     A server of the plugin { $plugin } was stopped: the plugin was updated after the server was
     started. For a server the plugin still carries, you have not been asked yet: in the terminal

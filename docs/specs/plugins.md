@@ -399,6 +399,10 @@ and no others, apart from the two directories a `checkout-made` hook is given
 Before a hook fires or a server starts, the plugin's directory is hashed again, and for a server also
 before its question. A tree whose digest is not the one recorded at install stops the hook or the
 server without a question, and a notice names the plugin once in the session as a plain sentence.
+A server is also not started where the record no longer holds the binding, below, that the server was
+read at, so an update, or a removal and an install, accepted while its question waited starts nothing
+on the yes that answers it, and a line says so. The replaced directory matches the replaced record, so
+the tree alone would not show it.
 Every hook of a plugin, and every server, is a question again after an update the person accepted,
 whether or not its own declaration changed, because the digest of a hook's approval and of a server's
 approval each include the digest of the plugin's tree ([PLUGIN-9](#PLUGIN-9)). The recorded digest is
@@ -464,6 +468,7 @@ argv that starts a script in the plugin, so an approval bound to the argv alone 
 the script changed.
 
 `verified-by: bravebot_agent::plugin_hooks::a_plugin_hook_runs_nothing_until_the_question_is_answered_yes`
+`verified-by: bravebot_agent::servers::plugin_tests::a_server_whose_plugin_was_replaced_while_its_question_waited_is_not_started`
 `verified-by: bravebot_agent::plugin_hooks::a_no_leaves_the_hook_silent_and_is_asked_again_in_a_later_session`
 `verified-by: bravebot_agent::plugin_hooks::a_recorded_yes_is_not_asked_again_in_a_later_session`
 `verified-by: bravebot_agent::plugin_hooks::where_nobody_can_be_asked_no_plugin_hook_fires`
