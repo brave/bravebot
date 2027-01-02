@@ -73878,8 +73878,39 @@ fn a_stop_as_a_delegate_ends_starts_nothing_that_waited_for_it() {
     );
 }
 
+/// A trail that opens `gate` when the delegate gate refuses a start because one delegate is
+/// running at a ceiling of one. A reply held on the gate cannot arrive before that refusal, so the
+/// delegate it answers holds its place while the start after it is gated. Keeps what it is told
+/// like [`RecordingSink`].
+struct OpensWhenTheCeilingRefuses {
+    gate: Gate,
+    trail: RecordingSink,
+}
+
+impl bravebot_core::event::Sink for OpensWhenTheCeilingRefuses {
+    fn emit(&mut self, event: Event) {
+        if matches!(
+            &event,
+            Event::GateBlocked { gate: "delegate", reason, .. }
+                if reason.contains("already has 1 delegates running")
+        ) {
+            self.gate.open();
+        }
+        self.trail.emit(event);
+    }
+
+    fn recording_for(&mut self, delegate: Option<bravebot_core::delegate::DelegateId>) {
+        self.trail.recording_for(delegate);
+    }
+}
+
 /// DELEGATE-78, DELEGATE-7. A waiting entry the delegate ceiling refuses when its dependency
 /// ends waits for a place and starts when one frees, rather than being dropped.
+///
+/// The ceiling is 1, and two entries wait for the first. The reply to `LEFT-TASK` is held until
+/// the gate has refused `RIGHT-TASK`, so the delegate of `LEFT-TASK` holds the only place when
+/// `RIGHT-TASK` is gated, however the two threads are scheduled. A delegate gives its place back
+/// when its thread ends, so a reply that is not held can end it before the gate is asked.
 ///
 /// Rejects: a late start that skips the ceiling, and one that drops the entry the ceiling
 /// refused.
@@ -73888,26 +73919,34 @@ fn a_stop_as_a_delegate_ends_starts_nothing_that_waited_for_it() {
 fn a_waiting_entry_the_ceiling_refuses_starts_when_a_place_frees() {
     let scratch = Scratch::new("delegate-chain-ceiling");
     let workspace = Workspace::new(&scratch.path).expect("workspace");
-    let (endpoint, received) = serve_by_marker(vec![
-        (
-            "ASK-TWO-AFTER-ONE",
-            vec![
-                tool_request(
-                    "spawn_agent",
-                    r#"{"kind":"reader","task":"DO","each":["ROOT-TASK",{"task":"LEFT-TASK","after":1},{"task":"RIGHT-TASK","after":1}]}"#,
-                ),
-                reply_with("waiting"),
-                reply_with("waiting more"),
-                reply_with("all in"),
-            ],
-        ),
-        ("LEFT-TASK", vec![reply_with("left done")]),
-        ("RIGHT-TASK", vec![reply_with("right done")]),
-        ("ROOT-TASK", vec![reply_with("root done")]),
-    ]);
+    let refused = Gate::default();
+    let (endpoint, received) = serve_by_marker_gated(
+        vec![
+            (
+                "ASK-TWO-AFTER-ONE",
+                vec![
+                    tool_request(
+                        "spawn_agent",
+                        r#"{"kind":"reader","task":"DO","each":["ROOT-TASK",{"task":"LEFT-TASK","after":1},{"task":"RIGHT-TASK","after":1}]}"#,
+                    ),
+                    reply_with("waiting"),
+                    reply_with("waiting more"),
+                    reply_with("all in"),
+                ],
+            ),
+            ("LEFT-TASK", vec![reply_with("left done")]),
+            ("RIGHT-TASK", vec![reply_with("right done")]),
+            ("ROOT-TASK", vec![reply_with("root done")]),
+        ],
+        "LEFT-TASK",
+        &refused,
+    );
     let mut config = config_for(&endpoint);
     config.max_running_delegates = Some(1);
-    let mut sink = RecordingSink::new();
+    let mut sink = OpensWhenTheCeilingRefuses {
+        gate: refused,
+        trail: RecordingSink::new(),
+    };
     turns::run_cancellable(
         &config,
         &bravebot_net::Egress::new(),
@@ -73930,7 +73969,7 @@ fn a_waiting_entry_the_ceiling_refuses_starts_when_a_place_frees() {
         );
     }
     assert!(
-        sink.events().iter().any(|event| matches!(
+        sink.trail.events().iter().any(|event| matches!(
             event,
             Event::GateBlocked { gate: "delegate", reason, .. }
                 if reason.contains("already has 1 delegates running")
