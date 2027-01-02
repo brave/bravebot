@@ -2179,3 +2179,16 @@ arrives at all.
   and nothing else is read from the reply: no route, limit, stop or label depends on it. A change
   that reads another field of the reply, or that lets the value pick the host the upgrade goes to,
   is a violation of shape 1 and is not covered here.
+
+- **A language server's error code decides whether a read-only request is sent again, and this is
+  not one of the sixteen.** `send_read_only` in `bravebot-lsp`, which is not the driver and holds no
+  `declassify`, compares the JSON-RPC error code of a reply with -32801 and -32802 and sends the
+  same request again, at most five times over about six seconds ([LSP-7](tools/lsp.md#LSP-7)). The
+  server chooses the code, so this is a branch on a number nobody vouched for. It is not counted
+  among the sixteen because it decides only whether a request the planner already asked for goes to
+  the same server again: the method is on the closed read-only list, the parameters are the ones
+  first sent, no route, label or approval depends on the count, and no word of the error is read.
+  What the server gains is up to four more requests and about six seconds of the turn, and it can
+  already hold a request until its timeout. A change that reads the error's message or data, resends
+  a method outside the closed list, or words a sentence by the number of sends is a violation of
+  shape 1 and is not covered here.

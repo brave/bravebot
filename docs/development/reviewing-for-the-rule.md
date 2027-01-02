@@ -528,6 +528,15 @@ stop, route or label reads it, so it is recorded under Known costs in
 limit, a gate or a label depend on the stated cost, or that keeps a word from the reply, is a
 violation of shape 1.
 
+The resend of a read-only language server request ([LSP-7](../specs/tools/lsp.md#LSP-7),
+`send_read_only` in `crates/lsp/src/server.rs`) compares the JSON-RPC error code a server wrote with
+-32801 and -32802. That is a branch on a number a server chose, in a crate that is not the driver.
+It decides only whether a request the planner already asked for is sent to the same server again,
+within five sends and about six seconds. It is recorded under Known costs in
+[specs/labels.md](../specs/labels.md) and is not counted among the sixteen. A resend chosen by the
+error's message or data, a resend of a method outside the closed list, or a sentence that differs by
+the number of sends is a violation of shape 1.
+
 The voice mint reply (`mint_client_secret` in `crates/voice/src/openai.rs`) is refused on its shape:
 the body is cut or over 16 KiB, is not a JSON object, or holds no non-empty string `value` (or
 `client_secret.value`). That is a branch on bytes a service wrote, in a crate that is not the driver.

@@ -234,7 +234,10 @@ planner that believes nothing calls a function will delete it.
 
 An answer given while the server is still indexing says it may be short, in the same words a
 truncated search uses. A request waits for the index up to a bound and then answers from what there
-is rather than failing.
+is rather than failing. A question a server cancels while it loads (`ContentModified` or
+`ServerCancelled`) is asked again, at most five times over about six seconds, so a question put
+during indexing is usually answered instead of coming back empty or failed. Nothing else is asked
+again, and a command is never sent twice.
 
 ## The index is cached, and it is not small
 
