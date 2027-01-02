@@ -4400,7 +4400,7 @@ fn a_stage_an_earlier_session_left_is_distrusted_in_a_plan() {
     let scratch = Scratch::new("left-stage");
     let home = Scratch::new("left-stage-home");
     std::fs::write(scratch.path.join("notes.txt"), "ours").unwrap();
-    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let workspace = Workspace::new(&scratch.path).unwrap();
     let stage = workspace.root().join(".bravebot-stage-1");
     std::fs::write(&stage, "from a page").unwrap();
     let key = bravebot_agent::home::key_for(std::path::Path::new(
@@ -4435,7 +4435,7 @@ fn a_stage_an_earlier_session_left_is_distrusted_in_a_plan() {
         trust,
         &bravebot_core::cancel::Cancel::new(),
     )
-    .expect("runs");
+    .unwrap();
 
     assert_eq!(
         outcome.trust.integrity_beneath(""),

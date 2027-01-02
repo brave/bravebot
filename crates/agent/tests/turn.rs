@@ -118786,7 +118786,7 @@ fn an_addressed_run_is_told_where_its_memory_is_and_not_what_it_holds() {
 fn a_stage_an_earlier_session_left_is_distrusted_in_a_turn() {
     let scratch = Scratch::new("left-stage");
     let home = Scratch::new("left-stage-home");
-    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let workspace = Workspace::new(&scratch.path).unwrap();
     let stage = workspace.root().join(".bravebot-stage-1");
     std::fs::write(&stage, "from a page").unwrap();
     let key = bravebot_agent::home::key_for(std::path::Path::new(
@@ -118813,7 +118813,7 @@ fn a_stage_an_earlier_session_left_is_distrusted_in_a_turn() {
         trusting_all_of(&workspace),
         &bravebot_core::cancel::Cancel::new(),
     )
-    .expect("turn runs");
+    .unwrap();
 
     assert_eq!(
         outcome.trust.integrity_beneath(""),

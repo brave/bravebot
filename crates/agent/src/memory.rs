@@ -869,11 +869,11 @@ mod tests {
             b"/work/\xff/.bravebot-stage-1".to_vec(),
         ));
 
-        let line = record_stage(&home, "/work", &path).expect("record");
+        let line = record_stage(&home, "/work", &path).unwrap();
 
-        let record = std::fs::read(line).expect("the record");
+        let record = std::fs::read(line).unwrap();
         assert_eq!(recorded_stage(&record), Some(path));
-        std::fs::remove_dir_all(home).expect("remove scratch");
+        std::fs::remove_dir_all(home).unwrap();
     }
 
     /// One answer for every directory, as a map made with a bool has.
