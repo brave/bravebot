@@ -431,6 +431,10 @@ impl<'a> ResponsesClient<'a> {
             for (name, value) in &self.headers {
                 http = http.header(name.clone(), value.expose());
             }
+            // BACKEND-79: a hop keeps the body and the block's headers.
+            if self.provider.at_azure() {
+                http = http.refusing_redirects();
+            }
         }
         // A stream's headers come at once and the model writes after them. Where nobody stated a
         // ceiling the reply is bounded as a gateway's is, since nothing says how long it may run.

@@ -7607,7 +7607,9 @@ the resource name, or to the host of the `baseURL` the entry states where it sta
 `options.headers` cannot add `api-key` beside a named key, as [BACKEND-51](#BACKEND-51) says of
 Vertex AI's own header. A block's own `authorization` header is sent as written. A redirect from that host is answered with its status and is not followed, as for an
 xAI account ([XAI-16](xai-sign-in.md#XAI-16)), and the key is attached as a socket header ([NET-2](network-egress.md#NET-2)), so it goes to the host the request names and to no
-address a reply names. Both variables are read from the person's own layers
+address a reply names. The refusal holds in every protocol the entry is reached in, including one
+that the `npm` of the entry or of one of its models moves it to, so neither the conversation nor the
+block's headers follow a redirect either. Both variables are read from the person's own layers
 and never from a checkout, as the names in [BACKEND-33](#BACKEND-33) are. The variable the entry
 reads its key from, `AZURE_API_KEY` or the one its `env` names, is a gateway token while the service
 is configured, so a program a run starts is not handed it ([RUN-12](tools/run.md#RUN-12)).
@@ -7635,6 +7637,7 @@ file's key goes.
 
 `verified-by: bravebot_config::provider::an_azure_entry_is_reached_at_the_host_its_resource_name_builds`
 `verified-by: bravebot_aichat::client::an_azure_key_does_not_follow_a_redirect_to_another_host`
+`verified-by: bravebot_aichat::client::an_azure_entry_does_not_follow_a_redirect_in_another_protocol`
 `verified-by: bravebot_config::provider::an_azure_resource_name_that_is_not_a_host_label_configures_nothing`
 `verified-by: bravebot_config::provider::a_stated_endpoint_beats_the_azure_host`
 `verified-by: bravebot_config::provider::an_old_azure_entry_stating_a_proxy_base_url_is_sent_its_key_in_api_key`
