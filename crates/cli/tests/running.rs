@@ -25886,6 +25886,127 @@ fn a_resumed_process_sends_the_system_message_and_tools_a_new_one_does() {
     }
 }
 
+/// One streamed Responses reply whose only output is `item`, after any `text` it says.
+fn streamed_response(item: &serde_json::Value, text: Option<&str>) -> String {
+    let delta = text.map(|delta| {
+        serde_json::json!({"type": "response.output_text.delta", "output_index": 0,
+            "content_index": 0, "delta": delta})
+    });
+    let done = serde_json::json!({"type": "response.output_item.done", "output_index": 0,
+        "item": item});
+    let completed = serde_json::json!({"type": "response.completed",
+        "response": {"model": "gpt-5.6-luna", "status": "completed", "output": [item]}});
+    let body: String = delta
+        .into_iter()
+        .chain([done, completed])
+        .map(|event| format!("data: {event}\n\n"))
+        .collect();
+    format!(
+        "HTTP/1.1 200 \r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+        body.len()
+    )
+}
+
+/// On the Responses route, each request of a session carried on with `--resume` begins with every
+/// byte the request before it had sent up to the end of its `input`, so the part a prompt cache
+/// can reuse grows with the conversation. Anything a resume inserts, drops or
+/// rewrites earlier in the conversation holds cache reads at the same count while writes grow.
+///
+/// A failure names positions and lengths and prints no part of a request.
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn each_resumed_responses_request_begins_with_the_whole_of_the_one_before() {
+    let gateway = a_gateway(r#"["tools"]"#, |body| {
+        match body.contains("read the notes") && !body.contains("function_call_output") {
+            true => streamed_response(
+                &serde_json::json!({"type": "function_call", "call_id": "call_1",
+                    "name": "read_file",
+                    "arguments": r#"{"path": "notes.md", "why": "asked to"}"#}),
+                None,
+            ),
+            false => streamed_response(
+                &serde_json::json!({"type": "message", "role": "assistant",
+                    "content": [{"type": "output_text", "text": "noted"}]}),
+                Some("noted"),
+            ),
+        }
+    });
+    let settings = format!(
+        r#"{{
+            "provider": {{
+                "stand-in": {{
+                    "env": [],
+                    "npm": "@ai-sdk/openai",
+                    "options": {{"baseURL": "http://127.0.0.1:{}/v1", "maxRetries": 2}},
+                    "models": {{"gpt-5.6-luna": {{}}}}
+                }}
+            }},
+            "model": "stand-in/gpt-5.6-luna"
+        }}"#,
+        gateway.port
+    );
+    let scratch = Scratch::new("cli-running-resumed-prefix").with_settings(&settings);
+    let cwd = scratch.path.join("project");
+    std::fs::create_dir_all(&cwd).expect("create the project");
+    std::fs::write(cwd.join("notes.md"), "THE-WORDS-IN-THE-PROJECT-NOTES").expect("write notes");
+
+    let mut session: Option<String> = None;
+    for prompt in ["read the notes", "SECOND", "THIRD", "FOURTH", "FIFTH"] {
+        let mut arguments = vec!["--trust-workspace", "--json", "-p", prompt];
+        if let Some(id) = &session {
+            arguments.extend(["--resume", id]);
+        }
+        let output = bravebot_started_in(&scratch.path, &cwd, AT_A_GATEWAY, &arguments);
+        let (stdout, stderr) = said(&output);
+        assert_eq!(output.status.code(), Some(0), "{prompt}: {stdout}{stderr}");
+        session = Some(session_of(&stdout).expect("the run named its session"));
+    }
+
+    let sent = requests(&gateway);
+    assert_eq!(sent.len(), 6, "one read and five answers");
+    assert!(
+        sent[1].contains("THE-WORDS-IN-THE-PROJECT-NOTES"),
+        "the file was not read into the conversation"
+    );
+    let mut reusable = 0;
+    for (index, pair) in sent.windows(2).enumerate() {
+        let number = index + 2;
+        let (before, after) = (&pair[0], &pair[1]);
+        let earlier: serde_json::Value = serde_json::from_str(before).expect("a JSON body");
+        let later: serde_json::Value = serde_json::from_str(after).expect("a JSON body");
+        let items = earlier["input"].as_array().expect("input items");
+        let next = later["input"].as_array().expect("input items");
+        let kept = items.iter().zip(next).take_while(|(a, b)| a == b).count();
+        assert!(
+            kept == items.len() && next.len() > items.len(),
+            "request {number} keeps {kept} of the {} input items before it and holds {}",
+            items.len(),
+            next.len()
+        );
+
+        // The first byte to differ is where the earlier `input` closed and the later one goes on,
+        // and what follows that array is the same in both.
+        let at = before
+            .bytes()
+            .zip(after.bytes())
+            .take_while(|(a, b)| a == b)
+            .count();
+        assert!(
+            before.as_bytes().get(at) == Some(&b']')
+                && after.as_bytes().get(at) == Some(&b',')
+                && after.as_bytes().ends_with(&before.as_bytes()[at..]),
+            "request {number} diverges at byte {at} of the {} before it, and is {} long",
+            before.len(),
+            after.len()
+        );
+        assert!(
+            at > reusable,
+            "request {number} reuses {at} bytes, no more than the {reusable} before it"
+        );
+        reusable = at;
+    }
+}
+
 /// BACKEND-27, INSTR-9: the two requests of a turn that makes one tool call send the same
 /// tool schemas and the same system message, in a recorded session and under `--incognito`, and
 /// the two modes send the same ones. A prompt cache is matched from the first byte of a request,
