@@ -537,6 +537,36 @@ and after any error following entry. Only a complete file replacement publishes 
 trust. Another writer to an active path is refused before entering its own effect; other paths
 remain available. A later complete trusted replacement can trust the path again.
 
+The new file a staged write fills before renaming it over the destination
+([WRITE-10](tools/write-file.md#WRITE-10)) has a name of its own, beginning `.bravebot-stage-`.
+Any path with a component of that name, in any case the file system folds to it, reads as untrusted
+whatever the rules over its directory say, and no vouch is offered for it. A listing and a search
+leave it out. Where the body is untrusted and there is a state directory, the stage is recorded
+there while it is still empty, incognito included, and a write whose stage cannot be recorded is
+refused. The writer holds the record locked while the stage lives, and a locked record distrusts
+nothing, so a delegate or another session starting meanwhile takes no rule from it. A later session
+in that directory records a stage that a crash left as untrusted in its trust map, in an agent turn,
+a manifest run and a rewind, so a `run` line that names it is held as the table above says. A copy
+or a rename a program makes of it under another name is not followed. The record is removed once
+the file is gone: by the writer, or, where the writer stopped first, by the next session in that
+directory that finds the file missing from a directory that is there. Where the directory is missing
+too the record is kept, since a volume that is not mounted brings the file back with it.
+
+`verified-by: bravebot_agent::workspace::a_stage_being_written_is_not_read_as_its_directory_is`
+`verified-by: bravebot_agent::workspace::a_stage_a_crash_left_is_out_of_walks_and_distrusted_by_a_later_session`
+`verified-by: bravebot_agent::workspace::a_stage_record_lasts_only_as_long_as_the_stage`
+`verified-by: bravebot_agent::workspace::a_stage_a_crashed_whole_write_left_is_recorded`
+`verified-by: bravebot_agent::workspace::an_empty_or_cut_stage_record_distrusts_nothing`
+`verified-by: bravebot_agent::workspace::a_stage_a_live_writer_is_filling_adds_no_rule`
+`verified-by: bravebot_agent::workspace::a_stage_another_process_writes_is_distrusted_only_once_that_process_stops`
+`verified-by: bravebot_agent::workspace::a_record_is_removed_once_its_stage_is_gone_from_a_directory_that_is_there`
+`verified-by: bravebot_agent::workspace::a_record_a_writer_holds_is_not_removed`
+`verified-by: bravebot_agent::workspace::an_untrusted_write_whose_stage_cannot_be_recorded_is_refused`
+`verified-by: bravebot_agent::memory::a_stage_record_keeps_a_path_that_is_not_utf8`
+`verified-by: bravebot_agent::turn::a_stage_an_earlier_session_left_is_distrusted_in_a_turn`
+`verified-by: bravebot_agent::manifest::a_stage_an_earlier_session_left_is_distrusted_in_a_plan`
+`verified-by: bravebot_core::policy::a_stage_asked_about_as_a_subtree_is_not_trusted`
+
 Byte capture and label lookup share a boundary with effect entry and successful publication.
 No reader can capture replacement bytes under an earlier grant. This covers context files,
 attachments, deferred references and searches as well as direct reads. A capture that only reads

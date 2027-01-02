@@ -37,7 +37,9 @@ fn names_in(directory: &Path) -> Vec<String> {
 
 fn put(path: &Path, in_place: bool, body: &'static [u8]) -> std::io::Result<()> {
     // The tests that write in place give the file a second name beside it, so two are known.
-    put_staged(path, in_place.then_some(2), |file| file.write_all(body))
+    put_staged(path, in_place.then_some(2), None, |file| {
+        file.write_all(body)
+    })
 }
 
 fn root() -> (tempfile::TempDir, PathBuf) {
@@ -167,7 +169,7 @@ fn a_body_that_fails_before_it_is_whole_reaches_no_persistence_point() {
     std::fs::hard_link(root.join("a.txt"), root.join("b.txt")).unwrap();
     disarm();
 
-    let result = put_staged(&root.join("a.txt"), Some(2), |file| {
+    let result = put_staged(&root.join("a.txt"), Some(2), None, |file| {
         file.write_all(b"PARTIAL")?;
         Err(std::io::Error::other("the body stopped"))
     });

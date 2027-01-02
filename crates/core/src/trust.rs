@@ -1351,6 +1351,64 @@ pub fn fold_case(key: &str) -> String {
         .collect()
 }
 
+/// What the name of a staged write's file begins with (WRITE-10).
+pub const STAGE_PREFIX: &str = ".bravebot-stage-";
+
+/// Whether `path` is, or lies under, a name a staged write gives its file.
+///
+/// Such a file holds a body on its way to another path, whatever that body's label, and one a
+/// crash left has no rule of its own. So it is read by name and never by the rule of the directory
+/// around it (TRUST-4). Any spelling a case-folding volume opens as the same file is one too.
+pub fn is_stage(path: impl AsRef<std::path::Path>) -> bool {
+    path.as_ref().components().any(|part| {
+        part.as_os_str()
+            .to_str()
+            .is_some_and(|name| names_a_stage(fold_case(name).as_bytes()))
+    })
+}
+
+/// Whether the folded name `name` begins with [`STAGE_PREFIX`].
+///
+/// The part of [`is_stage`] Verus reads: splitting a path and folding its case are outside it.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r == crate::spec::begins_with(name@, crate::spec::stage_prefix()),
+))]
+fn names_a_stage(name: &[u8]) -> bool {
+    // Each byte written out, since Verus does not read what a byte string holds.
+    #[expect(
+        clippy::byte_char_slices,
+        reason = "Verus reads an array and not a byte string"
+    )]
+    let prefix: [u8; 16] = [
+        b'.', b'b', b'r', b'a', b'v', b'e', b'b', b'o', b't', b'-', b's', b't', b'a', b'g', b'e',
+        b'-',
+    ];
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert(prefix@ =~= crate::spec::stage_prefix());
+    }
+    if name.len() < prefix.len() {
+        return false;
+    }
+    let mut at = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            at <= prefix.len(),
+            prefix.len() <= name.len(),
+            prefix@ == crate::spec::stage_prefix(),
+            forall|before: int| 0 <= before < at ==> name@[before] == prefix@[before],
+        decreases prefix.len() - at,
+    ))]
+    while at < prefix.len() {
+        if name[at] != prefix[at] {
+            return false;
+        }
+        at += 1;
+    }
+    true
+}
+
 /// `key` with its letter case folded out by the mapping that gives every letter exactly one letter.
 ///
 /// [`fold_case`] takes `\u{df}` to `ss`, so it joins `cla\u{df}.md` with `class.md`, which APFS opens

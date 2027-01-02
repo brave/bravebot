@@ -229,6 +229,14 @@ mutation: meet_of_rules skips every rule
 file: crates/core/src/trust.rs
 replace: answer = answer.meet(decision); => answer = answer;
 
+mutation: names_a_stage takes a name shorter than the prefix for a stage
+file: crates/core/src/trust.rs
+replace: if name.len() < prefix.len() { => if name.len() < prefix.len() { return true; } if false {
+
+mutation: names_a_stage takes every long enough name for a stage
+file: crates/core/src/trust.rs
+replace: if name[at] != prefix[at] { => if false {
+
 mutation: weakest_name trusts a file with no name to ask under
 file: crates/core/src/policy.rs
 replace: if answers.is_empty() { => if false {

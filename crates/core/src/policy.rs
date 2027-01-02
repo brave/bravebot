@@ -4064,6 +4064,10 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             return Some(Integrity::Trusted);
         }
         let path = &*self.keyed(path);
+        // A staged write's file takes no rule from the directory around it (TRUST-4).
+        if crate::trust::is_stage(path) {
+            return Some(Integrity::Untrusted);
+        }
         // A key that climbs is not read as text: the map keeps `..` as written and a confined path
         // never reaches it with one, so an ancestor walk would find the rule of a directory the
         // name only passes through and miss the one of the directory it lands in.
@@ -4174,6 +4178,9 @@ impl<'sink, S: Sink> Policy<'sink, S> {
             return Some(Integrity::Trusted);
         }
         let path = &*self.keyed(path);
+        if crate::trust::is_stage(path) {
+            return Some(Integrity::Untrusted);
+        }
         match (self.is_scratch(path), self.trust.integrity_of("")) {
             // Only where the workspace has an answer to lend. A session that vouched for nothing has
             // none, and then the rules written inside the directory are the whole of what is known
@@ -4883,6 +4890,8 @@ impl<'sink, S: Sink> Policy<'sink, S> {
         names_complete: bool,
     ) -> bool {
         self.read_is_quarantined(path)
+            // A yes could not open it: a stage is read by its name, whatever the map says.
+            && !crate::trust::is_stage(&*self.keyed(path))
             && names_complete
             && !self.a_name_is_distrusted(other_names)
             && !self.vouch_asked.contains(path)
@@ -27577,6 +27586,20 @@ five
             assert!(policy.write_needs_approval("vendor/ours/file", label, Destination::Named));
             assert!(!policy.write_needs_approval("vendor/other", label, Destination::Named));
         }
+    }
+
+    /// TRUST-4: a question about a subtree that is a staged write's file is answered untrusted,
+    /// whatever the rule of the directory around it says.
+    #[test]
+    fn a_stage_asked_about_as_a_subtree_is_not_trusted() {
+        let mut trust = TrustStore::new("/work");
+        trust.trust(".");
+        let mut sink = RecordingSink::new();
+        let policy = policy_trusting(&mut sink, &[]).with_trust(trust);
+
+        assert!(policy.trusts_beneath("sub"));
+        assert!(!policy.trusts_beneath("sub/.bravebot-stage-1"));
+        assert!(!policy.trusts_beneath(".BRAVEBOT-STAGE-1"));
     }
 
     #[test]

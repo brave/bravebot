@@ -220,7 +220,8 @@ fn platform_cache() -> Option<PathBuf> {
 /// A key is one file name or one directory name, and a file system takes at most 255 bytes of a
 /// name. A caller adds `.jsonl` to it, and [`replace`] adds `.<32 hex digits>.tmp` beside the file
 /// while it rewrites it, which together are 43 bytes, so a key of this length leaves a name
-/// with all of them under the limit.
+/// with all of them under the limit. A staged write's record adds the stage's name instead, 48
+/// bytes.
 const MOST_KEY_BYTES: usize = 200;
 
 /// How many bytes of the path's digest a bounded key holds, written as twice as many hex digits.
@@ -702,7 +703,7 @@ fn temporary_name(stem: &std::ffi::OsStr) -> std::ffi::OsString {
 }
 
 /// Create `path` readable only by this user, refusing a name that is taken.
-fn exclusively(path: &Path) -> std::io::Result<std::fs::File> {
+pub(crate) fn exclusively(path: &Path) -> std::io::Result<std::fs::File> {
     open_private(
         std::fs::OpenOptions::new().write(true).create_new(true),
         path,

@@ -482,7 +482,8 @@ These limits hold:
 
 - A crash, or a process killed, before the rename leaves the new file in the directory under its
   own name, beside the destination. Nothing removes it afterwards. A failure that is reported
-  removes it.
+  removes it. That name reads as untrusted, and for an untrusted body it is recorded for later
+  sessions, and the write is refused where it cannot be ([TRUST-4](../trust-map.md#TRUST-4)).
 - A file written in place, as the paragraph above describes, is synced once its bytes are copied
   in, and the write fails if that sync fails. The copy is not atomic. A crash or a failure part
   way through it leaves the file, and so every name of it, holding part of the new bytes. For that
@@ -508,6 +509,10 @@ function reaches the disk is covered by reasoning only: no test reads back what 
 **Known cost.** Each approved write waits for a sync of the new file and, on Unix, of its
 directory. A stopped write leaves its new file behind, as said above.
 
+`verified-by: bravebot_agent::workspace::a_stage_being_written_is_not_read_as_its_directory_is`
+`verified-by: bravebot_agent::workspace::a_stage_a_crash_left_is_out_of_walks_and_distrusted_by_a_later_session`
+`verified-by: bravebot_agent::workspace::a_stage_record_lasts_only_as_long_as_the_stage`
+`verified-by: bravebot_agent::workspace::an_untrusted_write_whose_stage_cannot_be_recorded_is_refused`
 `verified-by: bravebot_agent::workspace::an_endorsed_replacement_lands_whole_and_leaves_no_stage`
 `verified-by: bravebot_agent::workspace::an_endorsed_write_that_fails_part_way_leaves_what_was_there`
 `verified-by: bravebot_agent::workspace::an_endorsed_write_where_no_stage_can_be_made_fails_and_leaves_the_directory`

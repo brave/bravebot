@@ -30,10 +30,11 @@ ordinarily kept there is [sessions.md](sessions.md): the record of a session and
 person typed. This is the mode that declines to keep it. The audit trail's contents are
 [trace.md](trace.md); this governs only whether it is written down.
 
-Three files in that directory are still written, and [INCOG-8](#INCOG-8) states them: the ChatGPT
-sign-in and the xAI sign-in, which a session rewrites when it replaces an access token, and the record
+Four files in that directory are still written, and [INCOG-8](#INCOG-8) states them: the ChatGPT
+sign-in and the xAI sign-in, which a session rewrites when it replaces an access token, the record
 [MEMORY-5](definition-memory.md#MEMORY-5) keeps of a definition's memory the session left
-untrusted.
+untrusted, and the record [TRUST-4](trust-map.md#TRUST-4) keeps of a staged write while its file is
+on disk.
 
 Neither does it write the diagnostic log ([diagnostic-log.md](diagnostic-log.md)): there is no
 directory to write one into.
@@ -120,7 +121,7 @@ hold gate names and paths, which is a record of a session having happened and wh
 
 An incognito session reads the settings, the recorded model and theme, the standing instructions,
 the skills, the stored premium key and the stored ChatGPT and xAI sign-ins, exactly as an ordinary one
-does. What is refused is writing, apart from the three files [INCOG-8](#INCOG-8) names, and one read, named below. A new incognito session reads `quarantine.enabled` from the home settings file as any new session does ([QUARANTINE-2](quarantine-off.md#QUARANTINE-2)), and stores nothing, since it writes no record. The record of
+does. What is refused is writing, apart from the four files [INCOG-8](#INCOG-8) names, and one read, named below. A new incognito session reads `quarantine.enabled` from the home settings file as any new session does ([QUARANTINE-2](quarantine-off.md#QUARANTINE-2)), and stores nothing, since it writes no record. The record of
 command lines somebody asked to be remembered past a session, which [tools/run.md](tools/run.md)
 governs, is read here on the same terms: a line already in it stops the asking as it does anywhere,
 and the key that would add one is not offered. The files in that record a write may create a
@@ -249,7 +250,7 @@ allowed ([BACKEND-75](backends.md#BACKEND-75), [CLI-23](cli.md#CLI-23)).
 <a id="INCOG-8"></a>
 ### INCOG-8: what the mode does not cover, and says so
 
-Ten things still reach the filesystem in an incognito session, each because refusing it would cost
+Eleven things still reach the filesystem in an incognito session, each because refusing it would cost
 more than what it leaves behind:
 
 - **The workspace.** `write_file` and `edit_file` go on editing the project. Those edits are the
@@ -311,8 +312,13 @@ more than what it leaves behind:
 - **The record of a memory left untrusted.** A write that leaves a definition's memory untrusted is
   recorded under `~/.bravebot`, naming its path and nothing else, so that no later session reads
   what this one left untrusted as trusted. [MEMORY-5](definition-memory.md#MEMORY-5) governs it.
+- **The record of a staged write.** While a write of untrusted bytes fills the file it renames over
+  its destination, that file's path is recorded under `~/.bravebot`, and the record is removed once
+  the file is gone. One left by a crash stays for as long as the file does, so that no later session
+  reads those bytes as trusted, and the next session in that directory that finds the file gone
+  removes it. [TRUST-4](trust-map.md#TRUST-4) governs it.
 
-[CHECKOUT-6](checkouts.md#CHECKOUT-6) adds an eleventh: a delegate's
+[CHECKOUT-6](checkouts.md#CHECKOUT-6) adds a twelfth: a delegate's
 checkout, made in the system temporary directory and gone with the session, and its entry under
 the person's `.git/worktrees/`, which goes with it and which a session killed outright leaves.
 
@@ -325,6 +331,9 @@ own tool.
 `verified-by: bravebot_lsp::server::a_session_that_keeps_nothing_indexes_under_the_place_it_was_given_and_not_the_temporary_directory`
 `verified-by: bravebot_agent::incognito::a_private_session_goes_on_creating_and_editing_files_in_the_project`
 `verified-by: bravebot_agent::incognito::a_memory_left_untrusted_is_still_recorded`
+`verified-by: bravebot_agent::workspace::a_stage_record_lasts_only_as_long_as_the_stage`
+`verified-by: bravebot_agent::workspace::a_stage_is_recorded_in_an_incognito_session`
+`verified-by: bravebot_agent::workspace::a_record_is_removed_once_its_stage_is_gone_from_a_directory_that_is_there`
 `verified-by: bravebot_agent::servers::a_started_server_in_a_session_that_keeps_nothing_has_a_home_that_goes_with_it`
 `verified-by: bravebot_cli::chatgpt_account::an_incognito_session_writes_the_renewal_of_its_sign_in`
 `verified-by: bravebot_cli::chatgpt_account::an_incognito_session_removes_a_sign_in_whose_refresh_is_refused_as_ended`
