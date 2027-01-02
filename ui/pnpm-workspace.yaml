@@ -2,7 +2,8 @@ allowBuilds:
   esbuild: false
 
 # Electron tooling still imports the default export that plist 5 removed.
-# Remove this patch with the plist override below.
+# Remove this patch with the plist override below, and stop copying patches/ in
+# contrib/download-app-dependencies.sh.
 patchedDependencies:
   plist@5.0.1: patches/plist@5.0.1.patch
 

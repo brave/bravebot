@@ -8,25 +8,24 @@
 # This script performs step 1 for the Mac and Windows apps, which `make app-tars` and
 # `make app-tars-windows` build. It must not run any other file of this repository, and may only use
 # node, npm, corepack and POSIX tools. The release build runs only approved versions of this script.
-# If you change it, then the release build must be updated.
+# If you change it, then someone must approve the new version before the release build runs it.
 #
 # Usage:
 #
-#   contrib/download-app-dependencies.sh <ui> <downloads>
+#   contrib/download-app-dependencies.sh <downloads>
 #   make app-tars app-tars-windows APP_DOWNLOADS=<downloads>
 #
-# where <ui> holds copies of ui/package.json, ui/pnpm-lock.yaml and ui/pnpm-workspace.yaml, and
-# <downloads> is the directory to fill, which `make app-tars` and `make app-tars-windows` then build
-# from.
+# where <downloads> is the directory to fill, which `make app-tars` and `make app-tars-windows` then
+# build from. The script reads the checkout it is in, and does not write to it.
 set -eu
 
-if [ $# -ne 2 ]; then
-    echo "usage: $0 <ui> <downloads>" >&2
+if [ $# -ne 1 ]; then
+    echo "usage: $0 <downloads>" >&2
     exit 2
 fi
-ui="$(realpath -- "$1")"
-mkdir -p "$2"
-downloads="$(realpath -- "$2")"
+ui="$(dirname -- "$(realpath -- "$0")")/../ui"
+mkdir -p "$1"
+downloads="$(realpath -- "$1")"
 
 version="$(sed -nE 's/^  electron@([^:(]*):$/\1/p' "$ui/pnpm-lock.yaml")"
 case "$version" in
@@ -52,7 +51,14 @@ export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 cp "$ui/package.json" "$ui/pnpm-lock.yaml" "$ui/pnpm-workspace.yaml" "$work/"
-(cd "$work" && corepack pnpm fetch --frozen-lockfile --ignore-scripts --ignore-pnpmfile)
+# pnpm-workspace.yaml names these patches, and pnpm fails without them.
+cp -R "$ui/patches" "$work/"
+# `pnpm fetch` applies the patches in patches/ to the packages' directories under node_modules/. The
+# node linker decides how pnpm lays out node_modules/. pnpm-workspace.yaml selects the hoisted
+# linker. With it, `pnpm fetch` does not create these directories, and fails. So we use the default,
+# isolated linker here. It only changes the layout in $work, not the packages in <downloads>.
+(cd "$work" && corepack pnpm fetch --frozen-lockfile --ignore-scripts --ignore-pnpmfile \
+    --config.node-linker=isolated)
 
 # Each app is built from Electron's prebuilt runtime: one zip per platform and architecture,
 # published with each Electron release. The electron package on npm does not contain these zips.
