@@ -2421,6 +2421,7 @@ mod tests {
     /// announces them only after it has given up on the slow gateway, and the slow gateway's rows
     /// are then missing.
     #[test]
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
     fn the_models_list_announces_each_gateways_rows_as_it_answers() {
         use std::io::{BufRead, BufReader, Write};
 
