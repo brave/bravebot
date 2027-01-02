@@ -475,6 +475,9 @@ untrusted bytes ([LABEL-5](labels.md#LABEL-5)).
 `verified-by: bravebot_agent::turn::delegate_end::the_planner_is_told_which_part_of_a_request_a_delegate_s_transport_failure_ended`
 `verified-by: bravebot_agent::turn::delegate_end::the_planner_is_told_which_stop_ended_a_delegate_or_that_its_thread_was_lost`
 `verified-by: bravebot_agent::turn::the_planner_is_told_which_stop_ended_a_delegate_that_did_not_report`
+`verified-by: bravebot_agent::turn::a_collected_delegate_whose_thread_was_lost_is_told_to_the_planner_as_lost`
+`verified-by: bravebot_agent::turn::a_delegate_stopped_with_the_turn_is_told_as_that_in_the_next_turns_first_request`
+`verified-by: bravebot_agent::turn::a_delegate_joined_as_a_stopped_turn_ends_is_told_as_stopped_with_the_turn_in_the_next_turn`
 `verified-by: bravebot_agent::turn::delegate_end::how_a_delegate_ended_carries_the_cause_of_a_transport_failure`
 `verified-by: bravebot_agent::turn::delegate_end::the_note_for_a_delegate_that_did_not_finish_is_said_in_the_chosen_catalog`
 `verified-by: bravebot_agent::turn::delegate_end::the_rest_of_a_delegate_s_note_is_said_in_the_chosen_catalog`

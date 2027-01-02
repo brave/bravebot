@@ -67051,6 +67051,210 @@ fn stopping_a_shaped_delegate_ends_its_request_and_is_recorded_as_stopped() {
     );
 }
 
+/// When [`StopsTheTurn`] stops the turn.
+#[derive(Clone, Copy)]
+enum StopsAt {
+    /// As the delegate starts, so the stop is set before the planner is asked again and the turn
+    /// ends with the delegate still to be joined.
+    TheDelegatesStart,
+    /// As the turn starts waiting on the delegate, after the planner has answered.
+    TheWait,
+}
+
+/// Stops the turn at `at`, as a person pressing the stop key while the delegate works would, and
+/// keeps what the turn was told about each delegate when it ended.
+struct StopsTheTurn {
+    at: StopsAt,
+    cancel: bravebot_core::cancel::Cancel,
+    notes: Vec<(bravebot_agent::report::DelegateId, String, bool)>,
+}
+
+impl bravebot_agent::report::Reporter for StopsTheTurn {
+    fn todos(&mut self, _rows: Vec<bravebot_core::todo::Row>) {}
+
+    fn delegate_started(&mut self, _delegation: bravebot_agent::report::Delegation) {
+        if matches!(self.at, StopsAt::TheDelegatesStart) {
+            self.cancel.cancel();
+        }
+    }
+
+    fn delegate_waiting(&mut self, _delegate: bravebot_agent::report::DelegateId) {
+        if matches!(self.at, StopsAt::TheWait) {
+            self.cancel.cancel();
+        }
+    }
+
+    fn delegate_finished(
+        &mut self,
+        delegate: bravebot_agent::report::DelegateId,
+        note: String,
+        failed: bool,
+        _reported: Option<bravebot_agent::report::Reported>,
+    ) {
+        self.notes.push((delegate, note, failed));
+    }
+}
+
+/// Runs a turn that starts one delegate and is stopped at `at` while the delegate's reply is held,
+/// then a second turn on the same conversation. Returns what the second turn's first request tells
+/// the planner about the delegate. The first turn has to end as stopped, with the delegate joined
+/// once and recorded as stopped in the trail and in the person's note.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn told_in_the_next_turn_after_the_turn_is_stopped(at: StopsAt, scratch: &str) -> String {
+    let scratch = Scratch::new(scratch);
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    // The delegate's reply is held until the first turn has ended, so the delegate has nothing to
+    // report when the turn is stopped.
+    let held = Gate::default();
+    let (endpoint, received) = serve_by_marker_gated(
+        vec![
+            (
+                "ASK-THEN-STOP-THE-TURN",
+                vec![
+                    tool_request(
+                        "spawn_agent",
+                        r#"{"kind":"reader","task":"HELD-UNTIL-THE-STOP"}"#,
+                    ),
+                    reply_with("waiting for the delegate"),
+                    reply_with("the second turn answered"),
+                    reply_with("the second turn answered"),
+                ],
+            ),
+            (
+                "HELD-UNTIL-THE-STOP",
+                vec![reply_with("THE-REPORT-NOBODY-READS")],
+            ),
+        ],
+        "HELD-UNTIL-THE-STOP",
+        &held,
+    );
+    let config = config_for(&endpoint);
+    let mut sink = RecordingSink::new();
+    let cancel = bravebot_core::cancel::Cancel::new();
+    let mut reporter = StopsTheTurn {
+        at,
+        cancel: cancel.clone(),
+        notes: Vec::new(),
+    };
+    let mut conversation = bravebot_agent::Conversation::new();
+    let ended = turn::resume(
+        &config,
+        &bravebot_net::Egress::new(),
+        &workspace,
+        &Task::new("ASK-THEN-STOP-THE-TURN"),
+        &mut conversation,
+        &mut bravebot_agent::confirm::ApproveWrites,
+        &mut reporter,
+        &mut sink,
+        trusting_the_workspace(),
+        bravebot_core::programs::TrustedPrograms::new(),
+        None,
+        &cancel,
+    )
+    .outcome;
+    held.open();
+
+    assert!(
+        matches!(ended, Err(bravebot_agent::TurnError::Cancelled { .. })),
+        "the first turn ended some other way, so this says nothing about a stop: {:?}",
+        ended.err()
+    );
+    let ends = delegate_ends(&sink);
+    assert_eq!(
+        ends.len(),
+        1,
+        "the trail did not record the delegate ending once: {ends:?}"
+    );
+    assert!(
+        ends[0].1.contains(": it was stopped"),
+        "the trail does not record the delegate as stopped: {ends:?}"
+    );
+    assert_eq!(
+        reporter.notes.len(),
+        1,
+        "the delegate was not collected once: {:?}",
+        reporter.notes
+    );
+    assert!(
+        reporter.notes[0].1.starts_with("the delegate was stopped") && reporter.notes[0].2,
+        "the person's note does not say the delegate was stopped: {:?}",
+        reporter.notes
+    );
+
+    take_a_turn(
+        &config,
+        &workspace,
+        &mut conversation,
+        trusting_the_workspace(),
+        Task::new("WHAT-WAS-STOPPED"),
+    )
+    .expect("the second turn runs");
+
+    let requests = every_request(&received);
+    let first_of_the_second_turn: serde_json::Value = serde_json::from_str(
+        requests
+            .iter()
+            .find(|body| body.contains("WHAT-WAS-STOPPED"))
+            .expect("the second turn asked the planner"),
+    )
+    .expect("JSON");
+    first_of_the_second_turn["messages"]
+        .as_array()
+        .expect("messages")
+        .iter()
+        .map(message_words)
+        .find(|words| words.contains("The delegate d1 did not finish."))
+        .expect("the next turn's first request does not say the delegate did not finish")
+}
+
+/// Fails unless `told` says the turn's stop ended the delegate, and says it of no other stop.
+fn assert_told_as_stopped_with_the_turn(told: &str) {
+    assert!(
+        told.contains(
+            "The delegate d1 did not finish. The turn was stopped before it reported, which \
+             stops every delegate in it."
+        ),
+        "the planner was not told the turn's stop ended the delegate: {told}"
+    );
+    assert!(
+        !told.contains("The person stopped") && !told.contains("The planner stopped"),
+        "the turn's stop was said to be a stop of that one delegate: {told}"
+    );
+}
+
+/// DELEGATE-26. A turn stopped while it waits for a delegate joins the delegate, which never
+/// reports. The stopped turn asks the planner nothing more, so the planner first reads how the
+/// delegate ended in the first request of the next turn on the same conversation. That request says
+/// the delegate did not finish and that the turn was stopped, which stops every delegate in it. A
+/// planner told only that the delegate did not finish cannot tell the stop from a failure.
+///
+/// Rejects: a collection after a stop during the wait that does not keep what it was told about the
+/// delegates it joined, a turn's stop told only as that the delegate did not finish, and a turn's
+/// stop said to be the person's or the planner's stop of that one delegate.
+#[test]
+fn a_delegate_stopped_with_the_turn_is_told_as_that_in_the_next_turns_first_request() {
+    assert_told_as_stopped_with_the_turn(&told_in_the_next_turn_after_the_turn_is_stopped(
+        StopsAt::TheWait,
+        "delegate-stopped-with-the-turn",
+    ));
+}
+
+/// DELEGATE-26. A stop that lands before the planner is asked again ends the turn with its delegate
+/// still to be joined, which is what a person's stop does while the planner's own request is out.
+/// The turn joins the delegate on its way out, and the next turn's first request tells the planner
+/// the turn was stopped, as it does for a stop during the wait.
+///
+/// Rejects: a join of the delegates a stopped turn left that does not keep what it was told about
+/// them, which leaves the next turn with a delegate the planner started and no word of how it
+/// ended.
+#[test]
+fn a_delegate_joined_as_a_stopped_turn_ends_is_told_as_stopped_with_the_turn_in_the_next_turn() {
+    assert_told_as_stopped_with_the_turn(&told_in_the_next_turn_after_the_turn_is_stopped(
+        StopsAt::TheDelegatesStart,
+        "delegate-joined-as-the-turn-ends",
+    ));
+}
+
 /// DELEGATE-66. A delegate whose definition declares an `answer:` shape and a round
 /// limit of 1, and whose answer fits, is recorded as having answered after 0 rounds: its one
 /// request runs no tool calls, so it makes no round. Rejects the request counted as a round, which
