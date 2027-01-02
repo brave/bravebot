@@ -1667,7 +1667,8 @@ in the bot's folder, and a session begun in a directory `/cd` moved to, after `/
 directory the session works in, and the launch directory's are not applied there. `bypassUnreachable`
 ([PERM-17](permissions.md#PERM-17)) and `readsStayInWorkspace`
 ([PERM-16](permissions.md#PERM-16)) are read there too, and since each only narrows, one the launch
-directory turned on stays on.
+directory turned on stays on. A `readsStayInWorkspace` read for the directory lasts as long as that
+session and no longer: the next session reads its own.
 
 Nor do the answers to the credential question ([CRED-15](credential-protection.md#CRED-15)). One
 about a file inside the working directory is kept under the file's name from there, and from a new
@@ -1707,6 +1708,8 @@ them.
 `verified-by: bravebot_cli::bot_session_rules::a_bots_session_opens_the_directories_its_folder_names`
 `verified-by: bravebot_cli::bot_session_rules::a_bot_folder_that_keeps_reads_inside_is_asked_about_no_directory`
 `verified-by: bravebot_cli::bot_session_rules::a_session_begun_after_cd_is_held_to_the_rules_of_the_directory_it_works_in`
+`verified-by: bravebot_tui::app::tests::permissions::a_directorys_read_restriction_ends_with_the_session_that_read_it`
+`verified-by: bravebot_tui::app::tests::permissions::a_launchs_read_restriction_outlasts_a_directory_that_does_not_ask_for_it`
 
 ## A scratch directory outside the workspace
 

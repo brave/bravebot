@@ -330,7 +330,7 @@ impl Workspace {
         // for. Every door that opens a directory comes through here, `/add-dir`, `--add-dir` and a
         // name a settings file asked about alike, so this is the one place it has to be said
         // (PERM-16).
-        if self.reads_stay_inside {
+        if self.reads_stay_inside() {
             return Err(WorkspaceError::Invalid {
                 path: directory.to_string(),
                 // Not "is outside the workspace": the refusal is returned above without looking at
@@ -824,7 +824,7 @@ impl Workspace {
         // `resolve_directory` refused beside the old root, so the move reaches by relocation what
         // the key refuses by name (PERM-16). Refused here rather than at the command, for the
         // reason `resolve_directory` refuses here: this is the one function a root moves through.
-        if self.reads_stay_inside && !canonical.starts_with(&self.root) {
+        if self.reads_stay_inside() && !canonical.starts_with(&self.root) {
             return Err(WorkspaceError::Invalid {
                 path: directory.to_string(),
                 reason: "is not inside the working directory, and \

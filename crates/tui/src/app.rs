@@ -3200,12 +3200,13 @@ fn begin_session(
     // bot's start, nor where `/resume` or `/layout default` carried a moved one here (TRUST-13).
     let sources = RuleSources::ambient();
     let permission_settings = sources.settings(workspace.root());
-    // Only ever turned on here: what the workspace was built holding stays held (PERM-16).
+    // Only ever turned on here: what the workspace was built holding stays held (PERM-16). Held for
+    // this session alone, so the next one handed this workspace is not kept to this directory.
     if permission_settings
         .narrowing()
         .keeps_reads_in_the_workspace()
     {
-        workspace = workspace.with_reads_kept_inside(true);
+        workspace.keep_reads_inside_for_this_session();
     }
 
     // What the command line named for this session, which outranks the saved pick and is not
@@ -3635,6 +3636,7 @@ fn hand_the_session_back(
     servers: &mut crate::state::Servers,
 ) {
     workspace.end_session();
+    workspace.end_this_sessions_read_restriction();
     *servers = std::mem::take(&mut session.servers);
 }
 

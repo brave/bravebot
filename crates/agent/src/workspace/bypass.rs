@@ -132,7 +132,7 @@ impl Workspace {
     /// exist yet is judged by the nearest directory that does, since a write creates what it names:
     /// a new entry directly in a directory the refusals cover is refused with the directory.
     pub(super) fn bypass_reaches(&self, resolved: &Path, write: Option<bool>) -> bool {
-        if self.reads_stay_inside {
+        if self.reads_stay_inside() {
             return false;
         }
         let Some(HeldReach { reach, records }) = locked(&self.call_reach.0).clone() else {
