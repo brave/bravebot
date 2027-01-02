@@ -623,6 +623,7 @@ cli-resume-moved = This session moved to { $directory }. Resume it from there wi
 # path written out in full reads that character as a wildcard, which no spelling can prevent.
 cli-resume-entry-not-carried = Not carried: { $flag } { $value }, because the directory this session started in has a * or ? in its name, and no spelling of the entry names the same place from another directory.
 cli-resume-agents-not-carried = Not carried: --agents { $value }, because the name of the directory this session started in is not text, so the file's full path cannot be written here.
+cli-resume-settings-not-carried = Not carried: --settings { $value }, because the name of the directory this session started in is not text, so the file's full path cannot be written here.
 
 
 ## Reporting configuration and confinement
