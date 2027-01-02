@@ -8620,6 +8620,38 @@ struct Gateway {
     asked: mpsc::Receiver<String>,
 }
 
+impl Gateway {
+    /// The chat requests not yet taken from `asked` that reached the gateway before this call.
+    ///
+    /// The gateway serves one connection at a time in the order they were made, so once it has
+    /// recorded a request made here, it has recorded every earlier one. An empty answer therefore
+    /// does not depend on how long the gateway's thread took, and it also shows that the channel
+    /// receives what is sent.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn asked_before_now(&self) -> Vec<String> {
+        const MARKER: &str = "the test's own request";
+        let mut stream =
+            std::net::TcpStream::connect(("127.0.0.1", self.port)).expect("reach the gateway");
+        write!(
+            stream,
+            "POST /marker HTTP/1.1\r\ncontent-length: {}\r\n\r\n{MARKER}",
+            MARKER.len()
+        )
+        .expect("send the marker");
+        let mut earlier = Vec::new();
+        loop {
+            let body = self
+                .asked
+                .recv_timeout(Duration::from_secs(60))
+                .expect("the gateway recorded the marker");
+            if body == MARKER {
+                return earlier;
+            }
+            earlier.push(body);
+        }
+    }
+}
+
 /// Stand one up, offering a single model that takes `parameters` and nothing else.
 ///
 /// Answers every chat request with a server error, which is the cheapest way to end the run: an
@@ -17806,10 +17838,7 @@ fn a_run_under_a_definition_nobody_wrote_is_refused_with_the_names_that_exist() 
         assert!(stdout.contains(field), "{field} is missing from {stdout}");
     }
     assert!(
-        gateway
-            .asked
-            .recv_timeout(Duration::from_millis(200))
-            .is_err(),
+        gateway.asked_before_now().is_empty(),
         "a name matching nothing sent a request"
     );
 }
@@ -17852,10 +17881,7 @@ fn a_run_refuses_a_definition_only_an_untrusted_checkout_holds_and_says_it_count
         "a file name from an untrusted directory was printed: {stderr}"
     );
     assert!(
-        gateway
-            .asked
-            .recv_timeout(Duration::from_millis(200))
-            .is_err(),
+        gateway.asked_before_now().is_empty(),
         "a name matching nothing sent a request"
     );
 }
@@ -17897,15 +17923,10 @@ fn a_run_refuses_a_definition_kept_for_a_planner_and_lists_only_the_names_a_pers
             1,
             "{extra:?}: the list names a definition kept for a planner: {stdout}"
         );
-        // The refusal comes before any request, and no signal marks the absence of one, so wait a
-        // short fixed time for a request on the channel the gateway sends each POST body to. The
-        // control below runs an addressable definition against the same gateway and shows that
-        // channel does receive a request, so an empty wait is not an unwatched channel.
+        // The control below runs an addressable definition against the same gateway and shows
+        // that a run's request reaches it.
         assert!(
-            gateway
-                .asked
-                .recv_timeout(Duration::from_millis(200))
-                .is_err(),
+            gateway.asked_before_now().is_empty(),
             "{extra:?}: a definition kept for a planner sent a request"
         );
 
@@ -17988,13 +18009,9 @@ fn a_run_given_a_bad_entry_exits_before_the_first_turn() {
         stdout.contains("--agents x was refused: memory"),
         "{stdout}"
     );
-    // Nothing signals that a request was not sent, so the channel is watched briefly after the run
-    // has ended. The control below shows that a request from this gateway's run arrives on it.
+    // The control below shows that a run's request reaches this gateway.
     assert!(
-        gateway
-            .asked
-            .recv_timeout(Duration::from_millis(200))
-            .is_err(),
+        gateway.asked_before_now().is_empty(),
         "a bad entry sent a request"
     );
     let good = r#"{"x": {"description": "d", "kind": "reader"}}"#;
@@ -18944,10 +18961,7 @@ fn a_system_prompt_flag_with_no_words_exits_with_the_argument_status() {
         assert!(stdout.contains(field), "{field} is missing from {stdout}");
     }
     assert!(
-        gateway
-            .asked
-            .recv_timeout(Duration::from_millis(200))
-            .is_err(),
+        gateway.asked_before_now().is_empty(),
         "a flag with no words sent a request"
     );
 }
@@ -18986,10 +19000,7 @@ fn a_manifest_run_is_refused_the_system_prompt_flags() {
         }
     }
     assert!(
-        gateway
-            .asked
-            .recv_timeout(Duration::from_millis(200))
-            .is_err(),
+        gateway.asked_before_now().is_empty(),
         "a refused manifest run sent a request"
     );
 }
@@ -20022,10 +20033,7 @@ fn the_bypass_and_unconfine_flag_is_refused_where_the_bypass_flag_is_and_beside_
         assert!(stderr.contains(wanted), "{arguments:?}: {stderr}");
     }
     assert!(
-        gateway
-            .asked
-            .recv_timeout(Duration::from_millis(300))
-            .is_err(),
+        gateway.asked_before_now().is_empty(),
         "a refused run still reached the model"
     );
 
@@ -25272,9 +25280,12 @@ fn a_server_nobody_approved_is_held_by_a_background_session_until_answered() {
         );
         std::thread::sleep(Duration::from_millis(50));
     }
+    // Nothing signals that a request was not sent, and the session is still running, so give it
+    // time to send one. The check then also covers a request the gateway has not recorded yet, and
+    // fails on a channel that receives nothing.
     std::thread::sleep(Duration::from_millis(500));
     assert!(
-        held.gateway.asked.try_recv().is_err(),
+        held.gateway.asked_before_now().is_empty(),
         "the model was asked before the server question was answered"
     );
 
@@ -25512,10 +25523,7 @@ fn a_locked_run_refuses_the_bypass_flag_and_a_background_start() {
         assert!(stderr.contains("--locked"), "{arguments:?}: {stderr}");
     }
     assert!(
-        gateway
-            .asked
-            .recv_timeout(Duration::from_millis(300))
-            .is_err(),
+        gateway.asked_before_now().is_empty(),
         "a refused run still reached the model"
     );
 }
@@ -26008,8 +26016,24 @@ impl ConnectionCounter {
         Self { port, count }
     }
 
-    fn connections(&self) -> usize {
-        self.count.load(Ordering::SeqCst)
+    /// The connections made to the listener before this call.
+    ///
+    /// The listener takes connections in the order they were made, counts each and then closes it.
+    /// Once one made here is closed, every earlier one is counted, however late the thread ran.
+    #[expect(clippy::expect_used, reason = "a test fails by panicking")]
+    fn connections_before_now(&self) -> usize {
+        let mut own =
+            std::net::TcpStream::connect(("127.0.0.1", self.port)).expect("reach the listener");
+        own.set_read_timeout(Some(Duration::from_secs(60)))
+            .expect("set a deadline");
+        assert_eq!(
+            own.read(&mut [0u8; 1]).expect("the listener closed it"),
+            0,
+            "the listener wrote to the connection"
+        );
+        let counted = self.count.load(Ordering::SeqCst);
+        assert!(counted >= 1, "the listener counts nothing");
+        counted - 1
     }
 }
 
@@ -26071,21 +26095,13 @@ fn starting_a_session_makes_no_request_for_an_installed_git_source_plugin() {
     let (stdout, stderr) = said(&output);
     assert_eq!(output.status.code(), Some(0), "{stdout}{stderr}");
     assert!(stdout.contains("all done"), "{stdout}{stderr}");
-    std::thread::sleep(Duration::from_millis(300));
     assert_eq!(
-        remote.connections(),
+        remote.connections_before_now(),
         0,
         "a session start made a request to the recorded source"
     );
     let record_after = std::fs::read_to_string(state.join("plugins").join("demo.record")).unwrap();
     assert!(record_after.contains("commit = aaaa"), "{record_after}");
-
-    std::net::TcpStream::connect(("127.0.0.1", remote.port)).expect("the control connects");
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
-    while remote.connections() == 0 && std::time::Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    assert_eq!(remote.connections(), 1, "control: the counter counts");
 }
 
 /// PLUGIN-1, PLUGIN-9, CLI-31: a one-shot task opening with `/plugin update` changes nothing. A plugin
@@ -26337,23 +26353,12 @@ fn listing_a_plugins_servers_starts_none_of_them_and_contacts_none_of_them() {
         }
     }
 
-    // The listener counts a connection in a thread of its own after it accepts it, so the sleep
-    // gives that thread time to count one a listing made before the count is read. The control
-    // connection after the count is what makes a zero mean something: it shows that this listener
-    // counts a connection made to it.
-    std::thread::sleep(Duration::from_millis(300));
     assert_eq!(
-        remote.connections(),
+        remote.connections_before_now(),
         0,
         "a listing connected to the plugin's remote server"
     );
     assert!(!marker.exists(), "a listing ran the plugin's stdio server");
-    std::net::TcpStream::connect(("127.0.0.1", remote.port)).expect("the control connects");
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
-    while remote.connections() == 0 && std::time::Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    assert_eq!(remote.connections(), 1, "control: the counter counts");
 }
 
 /// SERVERS-14, SERVERS-27: listing asks nothing. A plugin's server nobody has approved is the one a
