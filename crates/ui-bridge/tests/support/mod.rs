@@ -204,7 +204,8 @@ pub struct Host {
     copying: Option<(JoinHandle<()>, Arc<AtomicUsize>)>,
     /// Clients that connected while the test waited for another.
     arrived: RefCell<VecDeque<Client>>,
-    /// Every line taken from `said` so far, in order, including those a wait passed over.
+    /// Every line the methods of `Host` have taken from `said`, in order, including those a wait
+    /// passed over. A line a test receives from `said` itself is not here.
     heard: RefCell<Vec<String>>,
 }
 

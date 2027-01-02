@@ -860,6 +860,14 @@ fn the_picker_shows_a_fast_gateways_rows_before_a_slower_one_answers() {
             break;
         }
     }
+
+    // Without `Done` the picker reports the listing as lost.
+    while !matches!(
+        receive
+            .recv_timeout(std::time::Duration::from_secs(60))
+            .expect("the asker said it was done"),
+        Listed::Done
+    ) {}
 }
 
 /// BACKEND-64: asking for the window of the model a session opened on adopts nothing by

@@ -3511,14 +3511,16 @@ fn the_clients_start_only_after_the_last_workspace_is_answered() {
             heard.push(line);
         }
         assert!(heard.contains(&shown), "{shown}: {heard:?}");
-        // The host says it is starting a client before it does, on the same output as the
-        // question, so a start made before the question has been read by now.
+        host.command("n");
+        // The host says what became of an answer once it has read it, and says it is starting a
+        // client before it does, on the same output. A start made before the answer was read has
+        // therefore been read by now.
+        host.says("is not trusted and nothing was kept");
         assert_eq!(
             host.started_so_far(),
             Vec::<String>::new(),
             "a client started before {shown} was answered"
         );
-        host.command("n");
     }
     let client = host.client();
     client.leave();

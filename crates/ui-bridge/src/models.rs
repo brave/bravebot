@@ -2413,19 +2413,22 @@ mod tests {
     }
 
     /// BACKEND-64 in the window: `list` announces a `models.list.update` event for each gateway's
-    /// rows as it answers, well before the slowest gateway does, rather than once every gateway has,
-    /// and a final one saying so once every gateway has.
+    /// rows as it answers, without waiting for the slowest one, and a final one saying so once every
+    /// gateway has.
     ///
-    /// The regression this rejects is an announcement held back until `list` is about to return,
-    /// which is what a prior revision of this test caught: moving the `emitter.send` calls out of
-    /// `settle` and into a loop run after `ask_streaming` joined every gateway made the fast
-    /// gateway's event land at the same time as the slow one's, not hundreds of milliseconds before
-    /// it.
+    /// The regression this rejects is an announcement held back until every gateway has answered.
+    /// The slow gateway answers only once the fast one's rows have been announced, so such a list
+    /// announces them only after it has given up on the slow gateway, and the slow gateway's rows
+    /// are then missing.
     #[test]
     fn the_models_list_announces_each_gateways_rows_as_it_answers() {
         use std::io::{BufRead, BufReader, Write};
 
-        fn a_gateway_that_answers_after(delay: std::time::Duration, id: &'static str) -> String {
+        /// A gateway listing the one model `id`, once `release`'s sender is dropped.
+        fn a_gateway_that_answers_once(
+            release: std::sync::mpsc::Receiver<()>,
+            id: &'static str,
+        ) -> String {
             let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
             let address = format!("http://{}", listener.local_addr().unwrap());
             std::thread::spawn(move || {
@@ -2435,7 +2438,7 @@ mod tests {
                     while matches!(reader.read_line(&mut header), Ok(read) if read > 2) {
                         header.clear();
                     }
-                    std::thread::sleep(delay);
+                    release.recv().ok();
                     let body = format!(r#"{{"data": [{{"id": "{id}"}}]}}"#);
                     let response = format!(
                         "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -2448,52 +2451,54 @@ mod tests {
             address
         }
 
-        let slow =
-            a_gateway_that_answers_after(std::time::Duration::from_millis(250), "slow-model");
-        let fast = a_gateway_that_answers_after(std::time::Duration::ZERO, "fast-model");
+        let (release, held) = std::sync::mpsc::channel();
+        let slow = a_gateway_that_answers_once(held, "slow-model");
+        let fast = a_gateway_that_answers_once(std::sync::mpsc::channel().1, "fast-model");
         let config = a_config_with_two_gateways_naming_no_models(&slow, &fast);
 
         let (seen, events) = std::sync::mpsc::channel();
-        let began = std::time::Instant::now();
-        let emitter = Emitter::new(Box::new(move |event: Event| {
-            seen.send((event, began.elapsed())).ok();
-        }));
+        std::thread::spawn(move || {
+            let emitter = Emitter::new(Box::new(move |event: Event| {
+                seen.send(event).ok();
+            }));
+            super::list(&config, &emitter, 7);
+        });
 
-        super::list(&config, &emitter, 7);
-
-        let arrivals: Vec<(Value, std::time::Duration)> = events
-            .try_iter()
-            .map(|(event, at)| (event.data, at))
-            .collect();
-        let updates: Vec<&(Value, std::time::Duration)> = arrivals
-            .iter()
-            .filter(|(data, _)| data["request"] == 7)
-            .collect();
-        assert!(
-            updates
-                .iter()
-                .all(|(data, _)| data["done"] != true || data.get("rows").is_none()),
-            "a completion event carried rows: {updates:?}"
-        );
-
-        let fast_at = updates
-            .iter()
-            .find(|(data, _)| {
-                data["rows"]
+        // The next event of this call that lists `id`, received before the completion event.
+        let announced = |id: &str| {
+            loop {
+                let data = events
+                    .recv_timeout(std::time::Duration::from_secs(60))
+                    .expect("an announcement")
+                    .data;
+                if data["request"] != 7 {
+                    continue;
+                }
+                assert!(data["done"] != true, "the list finished without {id}");
+                if data["rows"]
                     .as_array()
-                    .is_some_and(|rows| rows.iter().any(|row| row["id"] == "two/fast-model"))
-            })
-            .map(|(_, at)| *at)
-            .unwrap();
-        let done_at = updates
-            .iter()
-            .find(|(data, _)| data["done"] == true)
-            .map(|(_, at)| *at)
-            .unwrap();
+                    .is_some_and(|rows| rows.iter().any(|row| row["id"] == id))
+                {
+                    break;
+                }
+            }
+        };
+        announced("two/fast-model");
+        drop(release);
+        announced("one/slow-model");
 
+        let done = loop {
+            let data = events
+                .recv_timeout(std::time::Duration::from_secs(60))
+                .expect("the completion event")
+                .data;
+            if data["request"] == 7 && data["done"] == true {
+                break data;
+            }
+        };
         assert!(
-            done_at - fast_at > std::time::Duration::from_millis(100),
-            "the fast gateway's announcement waited on the slow one: fast {fast_at:?}, done {done_at:?}"
+            done.get("rows").is_none(),
+            "a completion event carried rows: {done}"
         );
     }
 
