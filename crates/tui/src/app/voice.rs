@@ -3192,7 +3192,8 @@ mod tests {
 
     /// CMD-36: a line of a call is drawn behind the quarantine margin under the event it came from,
     /// with its characters as they came, and is the latest reply to neither `/copy` nor
-    /// the link list.
+    /// the link list, and has no mouse target on its rows. The lost-connection note is drawn behind
+    /// the margin too.
     #[test]
     fn a_voice_line_is_drawn_apart_and_is_no_reply() {
         let mut session = test_session();
@@ -3205,7 +3206,14 @@ mod tests {
         session.record_voice_assistant("**SPOKEN** https://spoken.example/b");
         apply_voice_events(
             &mut session,
-            vec![VoiceEvent::Error("SERVER words".to_string())],
+            vec![
+                VoiceEvent::Error("SERVER words".to_string()),
+                VoiceEvent::Reconnecting {
+                    attempt: 1,
+                    of: 3,
+                    reason: "DROPPED words".to_string(),
+                },
+            ],
             &mut false,
         );
 
@@ -3221,12 +3229,13 @@ mod tests {
             "HEARD words",
             "**SPOKEN** https://spoken.example/b",
             "Voice error: SERVER words",
+            "DROPPED words",
         ] {
-            let line = drawn
-                .lines()
-                .find(|line| line.contains(row))
-                .unwrap_or_else(|| panic!("{row} in {drawn}"));
-            assert!(line.trim_start().starts_with(bar), "{line}");
+            let line = drawn.lines().find(|line| line.contains(row));
+            assert!(
+                line.is_some_and(|line| line.trim_start().starts_with(bar)),
+                "{row} in {drawn}"
+            );
         }
         for heading in [t!(voice_heard), t!(voice_said), t!(voice_connection_said)] {
             let heading = heading.to_string();
@@ -3242,6 +3251,22 @@ mod tests {
             .collect();
         assert_eq!(links.len(), 1, "{links:?}");
         assert!(links[0].contains("typed.example"), "{links:?}");
+
+        // The typed reply is the second entry, and the only one a click finds as words to act on.
+        session.open_scroller();
+        let targets: Vec<crate::state::Hit> = crate::render::as_drawn_at(&session, 100, 40)
+            .targets
+            .iter()
+            .map(|target| target.hit)
+            .filter(|hit| {
+                use crate::state::Hit;
+                matches!(hit, Hit::Reply(_) | Hit::Words(_) | Hit::Call(_))
+            })
+            .collect();
+        assert_eq!(
+            targets,
+            [crate::state::Hit::Words(1), crate::state::Hit::Reply(1)]
+        );
     }
 
     /// SESSION-17: the words of a voice connection's error are in no export, and a turn that fails
@@ -3250,7 +3275,7 @@ mod tests {
     fn a_voice_error_is_neither_exported_nor_the_reason_a_turn_failed() {
         let mut session = test_session();
         session.paste("do it");
-        session.submit().expect("a turn began");
+        assert!(session.submit().is_some(), "a turn began");
         apply_voice_events(
             &mut session,
             vec![VoiceEvent::Error("SERVER words".to_string())],
