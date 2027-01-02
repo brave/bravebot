@@ -2024,7 +2024,9 @@ fn a_tool_the_declaration_gives_no_shape_is_not_released() {
 
 /// SERVERS-11: the declaration a yes to a move writes releases no result, so no later session reads
 /// what the server at the new address answers as the person's own words, and the person is told.
-/// Rejects a move that carries `trusted` into `mcp.json`.
+/// Rejects a move that carries `trusted` into `mcp.json`, and a line that does not give the removed
+/// value.
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
 #[test]
 fn a_server_moved_during_a_turn_keeps_neither_key_that_releases_its_results() {
     let scratch = Scratch::new("mcp-move-unreleased");
@@ -2063,7 +2065,7 @@ fn a_server_moved_during_a_turn_keeps_neither_key_that_releases_its_results() {
     assert!(
         notices
             .iter()
-            .any(|notice| notice.contains("a move leaves out `trusted`")),
+            .any(|notice| notice.contains(r#"a move leaves out "trusted": true"#)),
         "the person was not told: {notices:?}"
     );
 }

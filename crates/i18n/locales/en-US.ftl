@@ -3063,9 +3063,8 @@ mcp-move-not-recorded =
 mcp-move-no-handshake = { $alias } did not complete its handshake where its reply pointed: { $reason }
 mcp-move-again = { $alias } was redirected again, off where it was just moved, so that was refused
 mcp-move-not-released =
-    what { $alias } answers is no longer read as before: a move leaves out `trusted` and
-    `result_shapes`. To have it read that way at this address, set the key in its entry in
-    mcp.json
+    what { $alias } answers is no longer read as before: a move leaves out { $removed }. To have
+    it read that way at this address, write that into its entry in mcp.json
 
 ## An MCP server's prompt a person ran by typing its name
 

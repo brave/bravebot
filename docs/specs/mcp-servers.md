@@ -1553,7 +1553,7 @@ planner read what a server answers, and the person wrote them of the server at t
 while the question a yes answers asks only where the server is. So from the move on no result is
 released by either, in the session that moved the server or a later one, until the person writes the
 key into a declaration of the new address themselves. Where the declaration had either, a line says
-so. The tool filters ([SERVERS-17](#SERVERS-17)), the
+so, and gives the key and the value left out, so the person can write them back. The tool filters ([SERVERS-17](#SERVERS-17)), the
 variables that name the headers and the bearer token, the bounds ([SERVERS-15](#SERVERS-15)) and
 whether every call is asked about ([SERVERS-21](#SERVERS-21)) and whether each call is sent the number of its run ([SERVERS-31](#SERVERS-31)) stay as the person wrote them. The
 digest recorded in `mcp-approved` is that of the declaration written, and it is the digest the

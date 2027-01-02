@@ -939,8 +939,8 @@ only then rewrites the entry in `~/.bravebot/mcp.json` and approves it. The entr
 address and leaves out `trusted` and `result_shapes`, and nothing else: its tool filters, its header
 and bearer variables, its time limits and `--ask-every-call` and `--send-delegate-number` stay as you
 wrote them. The two keys that are left out have bravebot read what the server answers, and you
-wrote them of the old address, so a line says so where the entry had either. Set the key again to
-have the new address read that way. Its list of tools is put to
+wrote them of the old address, so a line gives the key and value left out where the entry had
+either. Write it back to have the new address read that way. Its list of tools is put to
 you again when a session next starts it, since the list you said yes to was read at the old
 address. A yes does not move it to an address a declaration cannot hold, or to a host your
 organization's settings refuse. A no changes nothing: the call is refused, or the server is not
