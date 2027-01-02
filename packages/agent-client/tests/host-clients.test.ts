@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { after, test } from 'node:test'
+import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { ModelStub, type PlannerStep } from './support/model-stub.js'
 import { hostBinary, isolatedEnvironment } from './support/rig.js'
@@ -17,7 +17,14 @@ interface Options {
   /** What each client may answer. */
   answers: Record<string, string>
   plans: Record<string, PlannerStep[]>
+  /** The host program, where it is not the built `bravebot-host`. */
+  program?: string
+  /** How long the host has to ask about its workspace, in milliseconds. */
+  asksWithin?: number
 }
+
+/** Registers what stops a host, to run when the test that started it ends, passed or failed. */
+type AtTheEnd = (stop: () => Promise<void>) => void
 
 class Host {
   readonly waiters: (() => void)[] = []
@@ -29,9 +36,12 @@ class Host {
   private exited!: Promise<void>
   private readonly clients: Typed[] = []
 
-  static async start(options: Options): Promise<Host> {
+  static async start(options: Options, atTheEnd: AtTheEnd): Promise<Host> {
     const host = new Host()
     host.scratch = realpathSync(mkdtempSync(join(tmpdir(), 'host-clients-')))
+    // Before anything is started, so a start that fails stops what it did start. The model service
+    // alone keeps the test process from exiting.
+    atTheEnd(() => host.stop())
     const project = join(host.scratch, 'project')
     const home = join(host.scratch, 'home')
     mkdirSync(project)
@@ -42,14 +52,15 @@ class Host {
     const groups: string[] = []
     for (const [name, kinds] of Object.entries(options.answers)) {
       const fifo = join(host.scratch, `${name}.input`)
-      execFileSync('mkfifo', [fifo])
+      // What it writes to its standard error is in the error thrown, and not on this process's own.
+      execFileSync('mkfifo', [fifo], { stdio: 'pipe' })
       fifos.set(name, fifo)
       groups.push(
         '--client', name, '--answers', kinds, '--program', process.execPath,
         '--arg', hostClient, '--arg', '--name', '--arg', name, '--arg', '--workspace', '--arg', project, '--arg', '--input', '--arg', fifo,
       )
     }
-    host.child = spawn(hostBinary(), ['--sessions-root', join(host.scratch, 'sessions'), '--workspace', project, ...groups], {
+    host.child = spawn(options.program ?? hostBinary(), ['--sessions-root', join(host.scratch, 'sessions'), '--workspace', project, ...groups], {
       env: isolatedEnvironment(home, stub.endpoint),
       cwd: host.scratch,
     })
@@ -73,9 +84,9 @@ class Host {
         look()
       }),
       'the host to ask about its workspace',
+      options.asksWithin,
     )
     for (const [name, fifo] of fifos) host.clients.push(new Typed(name, host, fifo))
-    hosts.push(host)
     return host
   }
 
@@ -123,19 +134,15 @@ class Host {
         // Closed already.
       }
     }
-    if (this.child.exitCode === null) {
+    // A start that failed may have no host process and no model service.
+    if (this.child?.exitCode === null) {
       this.child.stdin.end('quit\n')
       await within(this.exited, 'the host to stop', 15_000).catch(() => this.child.kill('SIGKILL'))
     }
-    await this.stub.stop()
+    await this.stub?.stop()
     rmSync(this.scratch, { recursive: true, force: true })
   }
 }
-
-const hosts: Host[] = []
-after(async () => {
-  for (const host of hosts) await host.stop()
-})
 
 const ALL = 'confirm,run,fetch,ask,trust'
 const WITHOUT_TRUST = 'confirm,run,fetch,ask'
@@ -147,8 +154,95 @@ const WRITE: Record<string, PlannerStep[]> = {
 /** The session id the client opened or joined, from its `session ID status S` line. */
 const sessionOf = (line: string): string => /^session (\S+) status/.exec(line)![1]!
 
-test('trust is answered by the client that may, and the client that may not is not asked and is refused', async () => {
-  const host = await Host.start({ answers: { desk: ALL, phone: WITHOUT_TRUST }, plans: WRITE })
+/** How many child processes and listening servers keep this process from exiting. */
+const held = (): number => process.getActiveResourcesInfo().filter((kind) => kind === 'ProcessWrap' || kind === 'TCPServerWrap').length
+
+/**
+ * Resolves once this process holds no child process and no listening server. A handle stays listed
+ * until the event loop has closed it, which no event announces, so this polls until a deadline.
+ */
+async function released(): Promise<void> {
+  const deadline = Date.now() + 10_000
+  while (held() > 0) {
+    assert.ok(Date.now() < deadline, `a host or a model service outlived its test: ${process.getActiveResourcesInfo().join(', ')}`)
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+}
+
+/** The command line of each running process that names `directory`. The command line of `ps` does not name it. */
+function naming(directory: string): string[] {
+  const all = execFileSync('ps', ['-A', '-ww', '-o', 'args='], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+  return all.split('\n').filter((line) => line.includes(directory))
+}
+
+/** Runs each registered stop once. A test registers this for its end, so a test that fails before it stops its host still stops it. */
+async function run(ends: (() => Promise<void>)[]): Promise<void> {
+  for (const stop of ends.splice(0)) await stop()
+}
+
+/**
+ * A test that fails while its host starts has no host to stop by hand, and the test process does
+ * not exit while it holds the host's process or the model service's port, so `make check-agent-client`
+ * would not return.
+ */
+test('a host that never asks about its workspace is stopped with its model service when its test ends', async (t) => {
+  const scratch = mkdtempSync(join(tmpdir(), 'host-clients-silent-'))
+  const ends: (() => Promise<void>)[] = []
+  t.after(() => run(ends))
+  try {
+    const silent = join(scratch, 'silent-host')
+    // Asks nothing, and ends when it is typed a line or its input ends.
+    writeFileSync(silent, '#!/bin/sh\nread line\n')
+    chmodSync(silent, 0o755)
+    await released()
+    await assert.rejects(
+      Host.start({ answers: { desk: ALL }, plans: WRITE, program: silent, asksWithin: 100 }, (stop) => void ends.push(stop)),
+      /waiting for the host to ask about its workspace/,
+    )
+    assert.equal(ends.length, 1, 'the failed start registered nothing to stop its host')
+    assert.equal(held(), 2, 'the failed start left no host and model service to stop, so this test shows nothing')
+    await run(ends)
+    await released()
+  } finally {
+    rmSync(scratch, { recursive: true, force: true })
+  }
+})
+
+/** A start that fails before its host runs has a model service listening, and the test process does not exit while it listens. */
+test('a start that fails before its host runs has its model service stopped when its test ends', async (t) => {
+  const ends: (() => Promise<void>)[] = []
+  t.after(() => run(ends))
+  await released()
+  // No pipe can be made for this name, since its directory does not exist.
+  await assert.rejects(Host.start({ answers: { 'absent/desk': ALL }, plans: WRITE }, (stop) => void ends.push(stop)), /mkfifo/)
+  assert.equal(ends.length, 1, 'the failed start registered nothing to stop its model service')
+  assert.equal(held(), 1, 'the failed start left no model service to stop, so this test shows nothing')
+  await run(ends)
+  await released()
+})
+
+/** A test that fails after its host started leaves the host and both clients running unless its own end stops them. */
+test('a host and the clients it started are gone once what its test registered has run', async (t) => {
+  const ends: (() => Promise<void>)[] = []
+  t.after(() => run(ends))
+  await released()
+  const host = await Host.start({ answers: { desk: ALL, phone: ALL }, plans: WRITE }, (stop) => void ends.push(stop))
+  const scratch = dirname(host.project)
+  host.client('desk').type('list')
+  host.client('phone').type('list')
+  await host.client('desk').next(/^answers /)
+  await host.client('phone').next(/^answers /)
+  // The host's command line names the client script too, as an argument, so a client is a line that starts with the Node path and then the script.
+  const clients = naming(scratch).filter((line) => line.startsWith(`${process.execPath} ${hostClient} `))
+  assert.equal(clients.length, 2, 'the two clients were not running before the end')
+  await run(ends)
+  assert.deepEqual(naming(scratch), [], 'a host or a client outlived its test')
+  await released()
+  assert.ok(!existsSync(scratch), 'the scratch directory outlived its test')
+})
+
+test('trust is answered by the client that may, and the client that may not is not asked and is refused', async (t) => {
+  const host = await Host.start({ answers: { desk: ALL, phone: WITHOUT_TRUST }, plans: WRITE }, (stop) => t.after(stop))
   const desk = host.client('desk')
   const phone = host.client('phone')
 
@@ -169,8 +263,8 @@ test('trust is answered by the client that may, and the client that may not is n
   await phone.next(/^view \d+ turn 0 status idle actor desk/)
 })
 
-test('a question is shown to both clients, the first answer lands, and a later answer from the other client is refused with the file showing the first answer only', async () => {
-  const host = await Host.start({ answers: { desk: ALL, phone: ALL }, plans: WRITE })
+test('a question is shown to both clients, the first answer lands, and a later answer from the other client is refused with the file showing the first answer only', async (t) => {
+  const host = await Host.start({ answers: { desk: ALL, phone: ALL }, plans: WRITE }, (stop) => t.after(stop))
   const desk = host.client('desk')
   const phone = host.client('phone')
 
@@ -201,8 +295,8 @@ test('a question is shown to both clients, the first answer lands, and a later a
   await phone.reached(/status completed actor phone/)
 })
 
-test('a client leaving keeps the question for the one that stays, and a question the other cannot answer is shown as one to answer elsewhere', async () => {
-  const host = await Host.start({ answers: { desk: ALL, phone: 'run' }, plans: WRITE })
+test('a client leaving keeps the question for the one that stays, and a question the other cannot answer is shown as one to answer elsewhere', async (t) => {
+  const host = await Host.start({ answers: { desk: ALL, phone: 'run' }, plans: WRITE }, (stop) => t.after(stop))
   const desk = host.client('desk')
   const phone = host.client('phone')
 
@@ -231,8 +325,8 @@ test('a client leaving keeps the question for the one that stays, and a question
   assert.equal(readFileSync(join(host.project, 'out.txt'), 'utf8'), 'written after approval\n')
 })
 
-test('a send from the second client while a turn runs is refused as busy, and the first turn ends', async () => {
-  const host = await Host.start({ answers: { desk: ALL, phone: ALL }, plans: WRITE })
+test('a send from the second client while a turn runs is refused as busy, and the first turn ends', async (t) => {
+  const host = await Host.start({ answers: { desk: ALL, phone: ALL }, plans: WRITE }, (stop) => t.after(stop))
   const desk = host.client('desk')
   const phone = host.client('phone')
 
