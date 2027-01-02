@@ -230,7 +230,10 @@ mod tests {
             "work/.bravebot/settings.json",
             r#"{"permissions": {"dney": [], "deny": [], "deny": []}, "statusLine": "x"}"#,
         );
-        let shared = scratch.file("shared.json", r#"{"permissions": {"alow": []}}"#);
+        let shared = scratch.file(
+            "shared.json",
+            r#"{"permissions": {"alow": [], "ask": [], "ask": []}}"#,
+        );
         let settings = Settings::layered(None, Some(&scratch.0.join("work")), Some(&shared));
         let said = settings_in(&scratch.0.join("work/../shared.json"));
 
@@ -239,6 +242,34 @@ mod tests {
         assert_eq!(beyond.len(), 2, "{beyond:?}");
         assert!(beyond[0].starts_with("permissions.dney in "), "{beyond:?}");
         assert!(beyond[1].contains("permissions.deny"), "{beyond:?}");
+    }
+
+    /// Two files whose paths differ only where a name is not UTF-8 are two files, so what one said
+    /// does not stand for the other. A comparison of the rendered paths drops both sentences.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_file_is_not_said_by_its_lossy_lookalike() -> std::io::Result<()> {
+        use std::os::unix::ffi::OsStrExt;
+        let scratch = Scratch::new("lookalike");
+        let load = |name: &[u8]| -> std::io::Result<Settings> {
+            let dir = scratch.0.join(std::ffi::OsStr::from_bytes(name));
+            std::fs::create_dir_all(&dir)?;
+            let file = dir.join("settings.json");
+            std::fs::write(
+                &file,
+                r#"{"permissions": {"dney": [], "deny": [], "deny": []}}"#,
+            )?;
+            Ok(settings_in(&file))
+        };
+        let settings = load(b"w-\xff")?;
+        let said = load("w-\u{FFFD}".as_bytes())?;
+
+        let beyond = permission_keys_beyond(&settings, &said, Spelling::Drawn);
+
+        assert_eq!(beyond.len(), 2, "{beyond:?}");
+        assert!(beyond[0].starts_with("permissions.dney in "), "{beyond:?}");
+        assert!(beyond[1].contains("permissions.deny"), "{beyond:?}");
+        Ok(())
     }
 
     /// A key nothing reads is named by its path in the block and the file that wrote it, and what
