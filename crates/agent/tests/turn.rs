@@ -84186,6 +84186,94 @@ fn a_file_a_program_wrote_in_a_checkout_comes_back_by_its_status() {
     );
 }
 
+/// CHECKOUT-13. A file a program commits inside a kept checkout, rather than leaving uncommitted,
+/// still comes back through the apply: the status the apply reads is compared with the commit the
+/// checkout was made at, not with the checkout's current `HEAD`, which the program's own commit
+/// moved. A status against the current `HEAD` would find the file in the index and the working
+/// tree alike and would not list it. The regression this rejects is `offered()` calling
+/// `Workspace::checkout_status` (compares with the current `HEAD`) rather than
+/// `checkout_status_since_made` (compares with the commit the checkout was made at).
+#[test]
+#[expect(clippy::expect_used, reason = "a test fails by panicking")]
+fn a_file_a_program_committed_in_a_checkout_is_offered_back() {
+    if !git_is_installed() {
+        return;
+    }
+    let scratch = Scratch::new("checkout-commit-apply");
+    let home = Scratch::new("checkout-commit-apply-home");
+    repository::commit_files(&scratch.path, &[("README", "committed\n")], "first");
+    let workspace = Workspace::new(&scratch.path).expect("workspace");
+    let (endpoint, received, held) = serve_by_marker_in(
+        vec![
+            (
+                "PARENT-OF-A-COMMIT",
+                vec![
+                    tool_request(
+                        "spawn_agent",
+                        r#"{"kind":"worker","task":"COMMIT-A-FILE","isolation":"checkout"}"#,
+                    ),
+                    reply_with("waiting"),
+                    tool_request("apply_checkout", r#"{"checkout":"c1"}"#),
+                    reply_with("applied"),
+                ],
+            ),
+            (
+                "COMMIT-A-FILE",
+                vec![
+                    tool_request("run", r#"{"command":"cp README committed-by-program.txt"}"#),
+                    tool_request("run", r#"{"command":"git add committed-by-program.txt"}"#),
+                    tool_request(
+                        "run",
+                        r#"{"command":"git -c user.name=t -c user.email=t@t -c \
+                           commit.gpgsign=false commit -qm 'a program committed this'"}"#,
+                    ),
+                    reply_with("done"),
+                ],
+            ),
+        ],
+        Order::After {
+            held: "COMMIT-A-FILE",
+            after: "PARENT-OF-A-COMMIT",
+            asked: 2,
+        },
+    );
+    let config = config_for(&endpoint);
+    let egress = bravebot_net::Egress::new();
+    let mut sink = RecordingSink::new();
+    let mut confirmer =
+        AskedAboutRuns::answering(bravebot_agent::RunDecision::approve()).approving_writes();
+    let mut trust = bravebot_core::trust::TrustStore::new(workspace.root());
+    trust.trust(".");
+    turns::run_with_trust(
+        &config,
+        &egress,
+        &workspace,
+        &Task::new("PARENT-OF-A-COMMIT")
+            .offering_every_tool_in_full()
+            .with_home(Some(home.path.clone())),
+        &mut confirmer,
+        &mut sink,
+        trust,
+    )
+    .expect("turn runs");
+    assert!(
+        held.load(Ordering::SeqCst),
+        "the worker had ended before the planner answered \"waiting\""
+    );
+    let asked = every_request(&received);
+    assert_eq!(
+        std::fs::read_to_string(scratch.path.join("committed-by-program.txt")).ok(),
+        Some("committed\n".to_string()),
+        "a file the checkout committed did not come back"
+    );
+    assert!(
+        !asked
+            .iter()
+            .any(|body| body.contains("there is nothing to bring back")),
+        "the apply said there was nothing to bring back: {asked:#?}"
+    );
+}
+
 /// CHECKOUT-14, PERM-3. A removal is a write of the path, so an `Edit` deny rule in force when the
 /// checkout is applied refuses it with nothing asked, and the file stays. Rejects a removal that
 /// asks or deletes without holding the path against the deny rules a write is held against.
