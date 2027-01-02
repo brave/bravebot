@@ -368,12 +368,13 @@ pub struct Entry {
     /// words. An export says an answer or output was shown and how long it was, and not what it
     /// said (SESSION-17).
     pub displayed_only: bool,
-    /// Whether the voice session recorded this entry from audio: what the person said, or what the
-    /// voice model said aloud.
+    /// Whether the words came in through a voice session: what the person said as it was
+    /// transcribed, what the voice model said aloud, or a line holding the text of a voice
+    /// connection's error or of an audio device's.
     ///
     /// Set by the code that records it from a voice event and never from the words. The summary of
     /// a delegated task skips these entries, so a line spoken while the task ran is never handed
-    /// back as the planner's reply.
+    /// back as the planner's reply, and an export counts them without writing them (SESSION-17).
     pub by_voice: bool,
     /// Why the planner made the call, for a [`Speaker::Tool`] entry read back off disk.
     ///

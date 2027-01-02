@@ -2883,7 +2883,8 @@ impl Session {
                 StoredOutcome::Failed { reason } => StoredOutcome::Failed {
                     reason: entries
                         .iter()
-                        .find(|e| e.speaker == Speaker::Failure)
+                        // A voice connection's error is not why the turn failed (SESSION-17).
+                        .find(|e| e.speaker == Speaker::Failure && !e.by_voice)
                         .map_or(reason, |e| e.text.clone()),
                 },
                 outcome => outcome,

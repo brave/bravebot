@@ -739,27 +739,32 @@ fn apply_voice_events(
             VoiceEvent::CancelTask { call_id } => {
                 session.voice_cancel_asked(call_id);
             }
+            // These three hold text the voice connection or the audio device supplied, so each
+            // is marked as voice's.
             VoiceEvent::Error(message) => {
                 session
                     .transcript
-                    .push(Entry::failure(t!(voice_error, error = message)));
+                    .push(Entry::failure(t!(voice_error, error = message)).from_voice());
             }
             VoiceEvent::AudioUnavailable(message) => {
-                session
-                    .transcript
-                    .push(Entry::failure(t!(voice_audio_unavailable, error = message)));
+                session.transcript.push(
+                    Entry::failure(t!(voice_audio_unavailable, error = message)).from_voice(),
+                );
             }
             VoiceEvent::Reconnecting {
                 attempt,
                 of,
                 reason,
             } => {
-                session.transcript.push(Entry::system(t!(
-                    voice_reconnecting,
-                    attempt = attempt,
-                    of = of,
-                    reason = reason
-                )));
+                session.transcript.push(
+                    Entry::system(t!(
+                        voice_reconnecting,
+                        attempt = attempt,
+                        of = of,
+                        reason = reason
+                    ))
+                    .from_voice(),
+                );
             }
             VoiceEvent::Reconnected => {
                 session
@@ -3183,5 +3188,46 @@ mod tests {
                 .iter()
                 .any(|e| e.speaker == Speaker::Failure)
         );
+    }
+
+    /// SESSION-17: the words of a voice connection's error are in no export, and a turn that fails
+    /// after one records its own reason and not that error.
+    #[test]
+    fn a_voice_error_is_neither_exported_nor_the_reason_a_turn_failed() {
+        let mut session = test_session();
+        session.paste("do it");
+        session.submit().expect("a turn began");
+        apply_voice_events(
+            &mut session,
+            vec![
+                VoiceEvent::Error("SERVER words".to_string()),
+                VoiceEvent::AudioUnavailable("DEVICE words".to_string()),
+            ],
+            &mut false,
+        );
+        session.fail(
+            "the model refused",
+            bravebot_agent::Ending::Failed(bravebot_agent::Diagnosis::of(
+                bravebot_agent::Category::Internal,
+            )),
+        );
+        session.record_turn(0, &bravebot_agent::Conversation::new());
+
+        let reason = session
+            .turn_history()
+            .last()
+            .and_then(|t| t.outcome.clone());
+        assert!(
+            matches!(
+                &reason,
+                Some(bravebot_session::sessions::StoredOutcome::Failed { reason })
+                    if reason == "the model refused"
+            ),
+            "{reason:?}"
+        );
+        let markdown = crate::render::as_markdown(&session, "t");
+        assert!(!markdown.contains("SERVER"), "{markdown}");
+        assert!(!markdown.contains("DEVICE"), "{markdown}");
+        assert!(markdown.contains("the model refused"), "{markdown}");
     }
 }

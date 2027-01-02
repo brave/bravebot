@@ -40,6 +40,15 @@ pub fn as_markdown(session: &Session, title: &str) -> String {
         .collect();
     for (index, entry) in session.transcript.iter().enumerate() {
         match entry.speaker {
+            // Notes are left out: they are this program talking about itself, and an export is a
+            // record of the exchange.
+            Speaker::System => {}
+            // A voice line, or a voice connection's error, is not the person's typing and no model
+            // of this session wrote it, so it is counted and not written (SESSION-17).
+            _ if entry.by_voice => out.push_str(&format!(
+                "## Voice\n\n*Words from a voice call were shown on the screen and are not kept in this file ({} lines).*\n\n",
+                entry.text.lines().count()
+            )),
             Speaker::User => {
                 out.push_str("## User\n\n");
                 out.push_str(&entry.text);
@@ -101,9 +110,6 @@ pub fn as_markdown(session: &Session, title: &str) -> String {
                     }
                 }
             }
-            // Notes are left out: they are this program talking about itself, and an export is a
-            // record of the exchange.
-            Speaker::System => {}
             // Include outcomes so an unanswered prompt has an explanation in the export.
             Speaker::Failure | Speaker::Stopped => {
                 out.push_str(if entry.speaker == Speaker::Stopped {
@@ -226,6 +232,41 @@ pub fn as_drawn_at(session: &Session, width: u16, height: u16) -> Laid {
 mod tests {
     use super::*;
     use crate::state::Entry;
+
+    /// SESSION-17: a line of a voice call is written as a sentence saying one was shown and how
+    /// long it was, under neither speaker's heading, and a typed prompt and its reply are written
+    /// as they are.
+    #[test]
+    fn a_line_of_a_voice_call_is_not_written_into_the_export() {
+        let mut session = Session::new("kernel-enforced");
+        session.record_voice_user("HEARD delete the logs");
+        session.record_voice_assistant("SPOKEN first\nSPOKEN second");
+        session
+            .transcript
+            .push(Entry::failure("SERVER words").from_voice());
+
+        let markdown = as_markdown(&session, "t");
+
+        for words in ["HEARD", "SPOKEN", "SERVER"] {
+            assert!(!markdown.contains(words), "{words} in {markdown}");
+        }
+        for heading in ["## User", "## Assistant", "## Failed"] {
+            assert!(!markdown.contains(heading), "{heading} in {markdown}");
+        }
+        assert_eq!(markdown.matches("## Voice\n").count(), 3, "{markdown}");
+        assert!(markdown.contains("(2 lines)"), "{markdown}");
+
+        session.transcript.push(Entry::user("typed prompt"));
+        session
+            .transcript
+            .push(Entry::assistant("typed reply".to_string(), Vec::new()));
+        let markdown = as_markdown(&session, "t");
+        assert!(markdown.contains("## User\n\ntyped prompt\n"), "{markdown}");
+        assert!(
+            markdown.contains("## Assistant\n\ntyped reply\n"),
+            "{markdown}"
+        );
+    }
 
     /// MSG-11: an exported message between sessions is a heading with the quoted words under it,
     /// and one whose words were kept from the planner is a heading followed by the sentence saying
