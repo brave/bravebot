@@ -3,6 +3,7 @@ id: REMOTE
 title: Remote agents
 status: proposed
 governs:
+  - crates/peer/src/a2a.rs
   - crates/agent/src/agents.rs
   - crates/agent/src/delegate.rs
   - crates/core/src/delegate.rs
@@ -18,7 +19,8 @@ A delegate that runs on another machine and is reached over the
 person declares one, what is asked before anything is sent to it, what is sent, what comes back and
 who reads it.
 
-Nothing here is built. This is a design to agree before the code is written.
+The reader of the card and the reply and the body of the request are built, in the `a2a` module of `bravebot-peer`,
+which nothing calls yet. Nothing else here is built, and a person cannot reach a remote agent.
 
 A **remote definition** is a delegate definition that carries a `remote:` key. A **remote delegate**
 is one delegation to such a definition. The **card** is the agent card the key names. The
@@ -213,12 +215,25 @@ still labelled untrusted, for the person's question. From a reply it returns the
 labelled, the count of parts left out, and one ending from the closed set in
 [REMOTE-11](#REMOTE-11).
 
-The driver branches on two things that come from these bytes: whether the card gave such an
-interface, and which ending the reader chose, to pick its own sentence. It reads nothing else of
-either before the person's answer. Both branches, and the reader's own, are added to the Known costs
-of [labels.md](labels.md) with the change that builds them.
+A `null` field reads as an absent one.
 
-`verified-by: none`
+The driver branches on three things that come from these bytes: whether the card gave such an
+interface, whether that interface has a `tenant`, and which ending the reader chose, to pick its
+own sentence. It reads nothing else of either before the person's answer. The reader's branches are
+in the Known costs of [labels.md](labels.md), and the driver's are added there with the change that
+builds them.
+
+`verified-by: bravebot_peer::a2a::the_first_json_rpc_1_0_interface_is_taken_and_no_other`
+`verified-by: bravebot_peer::a2a::a_card_with_no_interface_to_send_to_gives_none`
+`verified-by: bravebot_peer::a2a::the_endpoint_and_tenant_are_returned_untrusted_and_private`
+`verified-by: bravebot_peer::a2a::a_reply_gives_the_text_of_its_artifacts_then_of_its_status_message`
+`verified-by: bravebot_peer::a2a::a_direct_message_is_a_completed_reply`
+`verified-by: bravebot_peer::a2a::each_task_state_has_its_own_ending`
+`verified-by: bravebot_peer::a2a::an_error_reply_is_a_failure_that_holds_none_of_its_words`
+`verified-by: bravebot_peer::a2a::what_is_not_a_reply_is_unusable_and_holds_no_text`
+`verified-by: bravebot_peer::a2a::a_later_interface_does_not_replace_a_first_one_with_no_url`
+`verified-by: bravebot_peer::a2a::an_empty_tenant_is_no_tenant`
+`verified-by: bravebot_peer::a2a::a_null_field_reads_as_an_absent_one`
 
 <a id="REMOTE-13"></a>
 ### REMOTE-13: a remote delegate has no capability here and is one bounded request
@@ -249,7 +264,7 @@ Each of these is edited with the code that needs it.
 | [delegation.md](delegation.md) | `remote:` as a definition key, the exception to `kind:` being required, and what a remote delegate does not share with a local one |
 | [labels.md](labels.md) | the branches of [REMOTE-12](#REMOTE-12), and the gate that turns the card's endpoint into an approved destination |
 | [permission-modes.md](permission-modes.md) | the two questions of [REMOTE-5](#REMOTE-5) and [REMOTE-9](#REMOTE-9) that no mode answers |
-| [layering.md](layering.md) | the new crate |
+| [layering.md](layering.md) | what the module in `bravebot-peer` does |
 | [credential-protection.md](credential-protection.md) | the named token on the credential record |
 | [backends.md](backends.md) | `remoteAgents` among the names the managed file pins |
 

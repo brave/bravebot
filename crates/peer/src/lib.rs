@@ -13,8 +13,13 @@
 //!
 //! It starts no program. The caller starts the worker under confinement and hands over its streams,
 //! and stops it: a [`Client`] that returns a failure leaves the process as it is.
+//!
+//! The [`a2a`] module is apart from all of the above: the wire format of a remote agent reached over
+//! the Agent2Agent protocol. It does no I/O.
 
 #![forbid(unsafe_code)]
+
+pub mod a2a;
 
 use bravebot_core::capability::{Capability, ServerAlias};
 use bravebot_core::invisible::draws_as_nothing;
